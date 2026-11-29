@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.33,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cortexroute"
+version = "0.1.0"
+description = "CortexRoute research routing foundation"
+readme = "README.md"
+requires-python = ">=3.13.5,<3.14"
+dependencies = [
+    "fastapi>=0.165,<1",
+    "uvicorn>=0.55,<1",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+]
+
+[project.scripts]
+cortexroute = "cortexroute.__main__:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29,<1",
+    "pytest>=9.2,<10",
+    "pytest-cov>=7.1,<8",
+    "ruff>=0.17,<1",
+    "mypy>=2.4,<3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cortexroute"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+
+[tool.coverage.run]
+source = ["cortexroute"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "BLE", "RUF"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["src", "tests"]
+strict = true
