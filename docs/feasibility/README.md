@@ -34,7 +34,7 @@ Catalog availability, account entitlement, and successful inference are three di
 | [Environment and local capabilities](environment.md) | Host, CPU, memory, disk, GPU, Python, tools, packages, Ollama, credentials. | `[Implemented]` |
 | [Technology stack and dependency compatibility](technology-stack.md) | Component decisions, dependency policy, conflict resolution. | `[Implemented]` |
 | [Provider feasibility and candidate models](providers-and-models.md) | Local and cloud provider evidence, model identifiers, routing controls. | `[Implemented]` |
-| Research and dataset feasibility | Questions, hypotheses, data, labels, splits, baselines, metrics, statistics. | `[Not Started]` |
+| [Research and dataset feasibility](research-feasibility.md) | Questions, hypotheses, data, labels, splits, baselines, metrics, statistics. | `[Implemented]` |
 | Architecture decisions and execution constraints | Separation of concerns, privacy defaults, risks, limitations. | `[Not Started]` |
 
 Architecture decision records will be indexed in `docs/decisions/README.md` when that document is created in the architecture decisions task.
