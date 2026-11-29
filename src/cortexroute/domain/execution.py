@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from cortexroute.domain.models import EvidenceSource as EvidenceSource
 from cortexroute.domain.models import ProviderName
 
-_MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
+_MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,127}$")
 _PROVIDER_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9._:/-]{1,160}$")

@@ -9,11 +9,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
-_MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
+_MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,127}$")
 _PROVIDER_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$")
 _VERSION = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _MODALITY = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-_HOST = re.compile(r"^[a-z0-9.-]{1,253}$")
+_HOST = re.compile(r"^[a-z0-9.:-]{1,253}$")
 
 
 class ProviderName(StrEnum):
@@ -263,13 +263,16 @@ class ModelSpec(_StrictFrozenModel):
         ):
             raise ValueError("max output exceeds context window")
         permitted = {
+            EvidenceSource.SIMULATED,
+            EvidenceSource.MOCK_VERIFIED,
             EvidenceSource.CATALOG_LISTED,
             EvidenceSource.LOCALLY_OBSERVED,
             EvidenceSource.UNVERIFIED,
-            EvidenceSource.MOCK_VERIFIED,
         }
         if self.capabilities.evidence_source not in permitted:
             raise ValueError("capability evidence source is not permitted")
+        if self.evidence.evidence_source is not self.capabilities.evidence_source:
+            raise ValueError("model and capability evidence sources must match")
         return self
 
 

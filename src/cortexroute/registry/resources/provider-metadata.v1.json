@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "metadata_version": "v1",
+  "generated_at": "2026-11-29",
+  "providers": [
+    {
+      "provider": "simulation",
+      "metadata_version": "v1",
+      "source_url": "https://github.com/meghana-vanamoju/CortexRoute/blob/develop/docs/decisions/0005-stage-3-registry-and-providers.md",
+      "retrieved_at": "2026-11-29",
+      "requires_https": false,
+      "requires_credential": false,
+      "allowed_hosts": ["localhost"],
+      "allowed_ports": [443],
+      "allowed_path_prefixes": ["/"]
+    },
+    {
+      "provider": "ollama",
+      "metadata_version": "v1",
+      "source_url": "https://docs.ollama.com/api/chat.md",
+      "retrieved_at": "2026-11-29",
+      "requires_https": false,
+      "requires_credential": false,
+      "allowed_hosts": ["127.0.0.1", "localhost", "::1"],
+      "allowed_ports": [11434],
+      "allowed_path_prefixes": ["/api/"]
+    },
+    {
+      "provider": "groq",
+      "metadata_version": "v1",
+      "source_url": "https://console.groq.com/docs/api-reference.md",
+      "retrieved_at": "2026-11-29",
+      "requires_https": true,
+      "requires_credential": true,
+      "allowed_hosts": ["api.groq.com"],
+      "allowed_ports": [443],
+      "allowed_path_prefixes": ["/openai/v1/"]
+    },
+    {
+      "provider": "gemini",
+      "metadata_version": "v1",
+      "source_url": "https://aistudio.google.com/api-reference/generate-content/generate-content.md?api-version=v1",
+      "retrieved_at": "2026-11-29",
+      "requires_https": true,
+      "requires_credential": true,
+      "allowed_hosts": ["generativelanguage.googleapis.com"],
+      "allowed_ports": [443],
+      "allowed_path_prefixes": ["/v1/models/"]
+    },
+    {
+      "provider": "openrouter",
+      "metadata_version": "v1",
+      "source_url": "https://openrouter.ai/docs/api_reference/authentication.md",
+      "retrieved_at": "2026-11-29",
+      "requires_https": true,
+      "requires_credential": true,
+      "allowed_hosts": ["openrouter.ai"],
+      "allowed_ports": [443],
+      "allowed_path_prefixes": ["/api/v1/"]
+    }
+  ]
+}
