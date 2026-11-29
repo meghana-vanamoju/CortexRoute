@@ -623,7 +623,7 @@ Rules:
 The ML pipeline will compare multiple algorithms before selecting a final classifier.
 
 ```mermaid
-flowchart LR
+flowchart TD
   A["Versioned benchmark dataset"] --> B["Deduplicate and assign groups"]
   B --> C["Create train validation test splits"]
   C --> D["Build evidence backed label tables"]
