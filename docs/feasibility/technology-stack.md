@@ -30,7 +30,7 @@
 | pytest 9.1.1 | Automated tests. | `[Import-Verified]` | Provisional. |
 | python-dotenv | `.env` loading. | `[Unverified]` not installed. | Optional; configuration strategy is a Stage 2 decision. |
 | Ollama CLI / API 0.32.0 | Local development provider. | `[Observed]` service reachable. | Primary local provider; no inference measured. |
-| Groq, Gemini, OpenRouter | Candidate cloud providers. | `[Documentation-Verified]` catalog/docs only. | Optional; see the provider feasibility document once written. |
+| Groq, Gemini, OpenRouter | Candidate cloud providers. | `[Documentation-Verified]` catalog/docs only. | Optional; see [providers-and-models.md](providers-and-models.md). |
 | Provider SDKs (`groq`, `google-generativeai`, `openai`, `ollama`) | Convenience clients. | `[Unverified]` not installed. | Optional later; not required for initial HTTPX adapters. |
 | Docker / Podman | Containerization. | `[Unverified]` runtime not validated. | Deferred / optional. |
 | Node.js / npm / pnpm | JavaScript tooling. | `[Observed]` Node and npm; pnpm absent. | Not required for this Python stack. |
