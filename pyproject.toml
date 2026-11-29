@@ -8,7 +8,21 @@ version = "0.1.0"
 description = "CortexRoute research routing foundation"
 readme = "README.md"
 requires-python = ">=3.13.5,<3.14"
-dependencies = []
+dependencies = [
+    "fastapi>=0.165,<1",
+    "uvicorn>=0.55,<1",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29,<1",
+    "pytest>=9.2,<10",
+    "pytest-cov>=7.1,<8",
+    "ruff>=0.17,<1",
+    "mypy>=2.4,<3",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cortexroute"]
