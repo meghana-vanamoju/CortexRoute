@@ -2,9 +2,9 @@
 
 > **Document type:** Master engineering blueprint. This README is not an academic report, literature review, or experimental results paper.
 >
-> **Current stage:** `[Implemented]` Stage 0 repository initialization and Stage 1 requirements/technical feasibility. Application implementation is `[Not Started]`; Stage 2 is not authorized.
+> **Current stage:** `[Implemented]` Stage 0 repository initialization, Stage 1 requirements/technical feasibility, and Stage 2 project foundation. Stage 3 onward is `[Not Started]` and is not authorized.
 >
-> **Repository state:** Stage 0 files are committed and the Mermaid diagram fix is merged. Stage 1 findings are recorded in [docs/feasibility/README.md](docs/feasibility/README.md) and [docs/decisions/README.md](docs/decisions/README.md). No dependency was installed by this project, no dataset or model was downloaded, no credential was created, and no inference was executed.
+> **Repository state:** Stage 0 files and Stage 1 records are committed. Stage 2 contains the isolated locked environment, typed configuration, structured logging, minimal FastAPI foundation, quality checks, and CI workflow. Findings are recorded in [docs/feasibility/README.md](docs/feasibility/README.md), [docs/decisions/README.md](docs/decisions/README.md), and [docs/development/README.md](docs/development/README.md). No `.env` was created, no dataset or model was downloaded, no credential was configured, and no inference was executed.
 
 ## Document conventions
 
@@ -1110,7 +1110,7 @@ CortexRoute/
 └── logs/                           # ignored
 ```
 
-Stage 0 initialization files are committed; Stage 1 feasibility records are committed under `docs/feasibility/` and `docs/decisions/`.
+Stage 0 initialization files are committed; Stage 1 feasibility records are committed under `docs/feasibility/` and `docs/decisions/`. Stage 2 currently tracks only the `src/cortexroute/` foundation, `tests/`, `pyproject.toml`, `uv.lock`, and the CI workflow shown above. The remaining directories are proposed for later stages and are not created as source directories in Stage 2.
 
 ---
 
@@ -1146,12 +1146,14 @@ Dependency corrections applied while retaining Stage 0–17 numbering:
 
 ### Stage 2 — Project foundation and environment setup
 
-- **Objectives:** Create the minimal software foundation.
-- **Implementation tasks:** Define package layout, configuration loading, logging, seeds, shared schemas, pytest setup, and basic project metadata.
+- **Status:** `[Implemented]` on 2026-11-29. Records: [docs/development/README.md](docs/development/README.md) and [ADR 0004](docs/decisions/0004-stage-2-foundation.md).
+- **Objectives:** Create the minimal, reproducible software foundation without starting deferred research components.
+- **Implementation tasks completed:** Defined the `src/cortexroute` package, Hatchling metadata and locked dependencies, typed settings preserving all `.env.example` variables, allowlisted structured logging and request context, a FastAPI factory with safe lifespan and `/health`, generic error envelopes, a loopback-only entry point, tests, and CI.
 - **Dependencies:** Stage 1 feasibility decisions.
-- **Deliverables:** `pyproject.toml` or equivalent, source skeleton, baseline tests.
-- **Validation checks:** Import, build, and test commands succeed in the approved environment.
-- **Acceptance criteria:** Mock-only test suite runs without network access or credentials.
+- **Deliverables:** `pyproject.toml`, `uv.lock`, source foundation, 40 tests, and `.github/workflows/ci.yml`.
+- **Validation checks:** `uv lock --check`, locked sync, Ruff formatting/lint, strict mypy, pytest with 90% coverage, `uv pip check`, `uv audit`, `uv build`, loopback `--check`, and CI all passed.
+- **Acceptance criteria:** The mock-only test suite runs without network access or credentials; only simulation execution is accepted; no provider, model, dataset, persistence, dashboard, or inference component was added.
+- **Deferred:** Provider adapters, model registry, shared domain schemas, seed application, persistence, dashboard, offline replay, live execution, ML training, and benchmarking remain `[Not Started]`.
 
 ### Stage 3 — Model registry and provider integrations
 
@@ -1336,8 +1338,8 @@ Commit policy:
 
 | Risk or limitation | Impact | Mitigation | Status |
 |---|---|---|---|
-| Python 3.13 package compatibility | Some libraries may lack compatible wheels. | Isolated environment and lockfile; defer pins until compatibility tests pass. | `[Pending Verification]` in Stage 2 |
-| SciPy / NumPy conflict | Observed global versions are incompatible (`scipy 1.15.3`, `numpy 2.5.2`). | Treat SciPy as optional; resolve explicitly in the isolated environment. | `[Observed]` conflict; `[Pending Verification]` resolution |
+| Python 3.13 package compatibility | Some libraries may lack compatible wheels. | Isolated environment and lockfile; defer pins until compatibility tests pass. | `[Verified]` for Stage 2 dependencies on Python 3.13.5 |
+| SciPy / NumPy conflict | Observed global versions are incompatible (`scipy 1.15.3`, `numpy 2.5.2`). | Treat SciPy as optional; resolve explicitly in the isolated environment. | `[Observed]` global conflict; `[Verified]` exclusion from Stage 2 environment |
 | No provider credentials assumed | Cloud experiments may be blocked. | Simulation first; mock and offline replay; record blocked experiments honestly. | `[Observed]` no credentials; `[Planned]` mitigation |
 | Ollama may be unavailable or CPU-only | Local execution may be slow or infeasible. | Primary local provider with CPU-only baseline, bounded sequential runs, latency measured separately from cloud. | `[Observed]` service and models; performance `[Unverified]` |
 | Provider API and pricing drift | Results may become stale. | Version provider metadata and pricing snapshots. | `[Planned]` |
@@ -1427,26 +1429,27 @@ No future enhancement is assumed to be feasible or beneficial without evidence.
 
 ## 38. Current project status
 
-Current status after Stage 1 requirements and technical feasibility:
+Current status after Stage 2 project foundation:
 
 - `[Implemented]` Stage 0 initialization: `README.md`, `.gitignore`, and `.env.example` are committed.
-- `[Implemented]` Stage 0 Mermaid diagram rendering fix is merged.
+- `[Implemented]` Stage 0 Mermaid diagram rendering fix is merged; all five baseline diagrams are preserved.
 - `[Implemented]` Stage 1 feasibility records in [docs/feasibility/README.md](docs/feasibility/README.md): environment, technology stack, providers and models, research feasibility, and risks/limitations.
 - `[Implemented]` Stage 1 decision log in [docs/decisions/README.md](docs/decisions/README.md): dependency management, provider architecture, and execution/privacy.
-- `[Implemented]` Verified/provisional/optional/rejected status for stack items, with observed dependency versions and provider catalog evidence recorded.
-- `[Not Started]` Application source code.
-- `[Not Started]` Dependency installation and version pinning in an isolated environment.
+- `[Implemented]` Stage 2 foundation in [docs/development/README.md](docs/development/README.md): isolated Python 3.13.5 environment, locked dependencies, typed settings, structured logging, request context, minimal FastAPI application, tests, and CI.
+- `[Implemented]` Stage 2 decision record in [ADR 0004](docs/decisions/0004-stage-2-foundation.md), with verification recorded from local and CI runs.
+- `[Implemented]` Application foundation source under `src/cortexroute/`; dedicated 40-test suite at 90% coverage.
+- `[Implemented]` Backend health endpoint only; no database or persistence layer.
 - `[Not Started]` Model registry implementation.
-- `[Not Started]` Provider execution and telemetry.
+- `[Not Started]` Provider adapters, execution, and telemetry.
 - `[Not Started]` Dataset collection and manifests.
 - `[Not Started]` Feature engineering.
 - `[Not Started]` Routing strategies.
 - `[Not Started]` ML training.
 - `[Not Started]` Utility calibration.
-- `[Not Started]` Backend API and database.
 - `[Not Started]` Dashboard.
 - `[Not Started]` Benchmarks.
 - `[Not Started]` Adaptive routing.
+- `[Not Started]` Offline replay and live execution.
 - `[Not Started]` Academic report and presentation.
 
-There are no measured inference results, trained models, downloaded datasets, downloaded weights, configured credentials, or validated research findings at this time. Final dependency pins, cloud credentials and entitlement, dataset licensing, provider privacy and pricing decisions, and AI-assisted work permissions remain `[Pending Decision]` or `[Pending Verification]`. Stage 2 requires explicit approval.
+There are no measured inference results, trained models, downloaded datasets, downloaded weights, configured credentials, or validated research findings at this time. Stage 2 dependency pins are locked for the foundation only. Cloud credentials and entitlement, dataset licensing, provider privacy and pricing decisions, and AI-assisted work permissions remain `[Pending Decision]` or `[Pending Verification]`. Stage 3 requires explicit approval.

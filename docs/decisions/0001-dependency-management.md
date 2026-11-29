@@ -1,10 +1,10 @@
 # ADR 0001 — Dependency Management
 
-> **Status:** `[Accepted]` in Stage 1. `uv` adoption is preferred and subject to `[Pending Verification]` in Stage 2.
+> **Status:** `[Accepted]` in Stage 1. Stage 2 verification is recorded in [ADR 0004](0004-stage-2-foundation.md).
 >
 > **Date:** 2026-11-29.
 >
-> **Evidence:** local read-only inspection recorded in [environment.md](../feasibility/environment.md) and [technology-stack.md](../feasibility/technology-stack.md).
+> **Evidence:** local read-only inspection recorded in [environment.md](../feasibility/environment.md) and [technology-stack.md](../feasibility/technology-stack.md); Stage 2 results in [development/README.md](../development/README.md).
 
 ## Context
 
@@ -52,3 +52,5 @@ Negative or open:
 - The lock artifact restores identical resolved versions.
 - Imports and a mock-only test suite succeed with no network access or credentials.
 - The SciPy/NumPy conflict is resolved explicitly or SciPy is excluded.
+
+Stage 2 result: all four criteria were verified in an isolated Python 3.13.5 environment; SciPy and NumPy were excluded from the project environment. Details are in [ADR 0004](0004-stage-2-foundation.md).
