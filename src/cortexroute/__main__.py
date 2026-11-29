@@ -27,9 +27,7 @@ def resolve_bind(settings: Settings) -> tuple[str, int]:
         except ValueError:
             parsed = None
         if parsed is None or not parsed.is_loopback:
-            raise ConfigurationError(
-                (ConfigurationIssue("api_host", "non_loopback_binding"),)
-            )
+            raise ConfigurationError((ConfigurationIssue("api_host", "non_loopback_binding"),))
     return host, settings.api_port
 
 

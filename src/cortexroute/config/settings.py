@@ -278,9 +278,7 @@ class Settings(BaseSettings):
         if not isinstance(url, str):
             raise TypeError("Database URL must be a string.")
         normalized = url.strip()
-        if not _DSN_SCHEME.match(normalized) or any(
-            char.isspace() for char in normalized
-        ):
+        if not _DSN_SCHEME.match(normalized) or any(char.isspace() for char in normalized):
             raise ValueError("Database URL must be a non-empty DSN.")
         if _DSN_CREDENTIALS.search(normalized):
             raise ValueError("Database URL must not contain embedded credentials.")
@@ -367,9 +365,7 @@ class Settings(BaseSettings):
             raise ValueError("Token limit must be positive.")
         return number
 
-    @field_validator(
-        "per_request_cost_limit_usd", "daily_cost_limit_usd", mode="before"
-    )
+    @field_validator("per_request_cost_limit_usd", "daily_cost_limit_usd", mode="before")
     @classmethod
     def _validate_cost_limit(cls, value: Any) -> float:
         try:

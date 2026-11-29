@@ -54,9 +54,7 @@ def _request(
 ) -> httpx.Response:
     async def run() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://test"
-        ) as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             return await client.request(method, path, headers=headers, json=json_body)
 
     return asyncio.run(run())
@@ -84,9 +82,7 @@ def test_validation_error_is_generic_and_request_scoped() -> None:
     )
 
     assert response.status_code == 422
-    request_id = _assert_envelope(
-        response, "validation_error", "Request validation failed."
-    )
+    request_id = _assert_envelope(response, "validation_error", "Request validation failed.")
     assert request_id == "validation.1"
     assert "synthetic-validation-secret" not in response.text
     assert "bad" not in response.text

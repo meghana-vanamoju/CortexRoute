@@ -49,9 +49,7 @@ async def http_error_handler(_request: Request, exc: Exception) -> JSONResponse:
 async def unhandled_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=500,
-        content=error_payload(
-            "internal_error", "Internal server error.", _current_request_id()
-        ),
+        content=error_payload("internal_error", "Internal server error.", _current_request_id()),
     )
 
 

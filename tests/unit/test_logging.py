@@ -75,11 +75,7 @@ def test_configure_logging_is_idempotent() -> None:
     try:
         configure_logging("INFO", "dev")
         configure_logging("INFO", "dev")
-        managed = [
-            handler
-            for handler in root.handlers
-            if getattr(handler, MANAGED_HANDLER, False)
-        ]
+        managed = [handler for handler in root.handlers if getattr(handler, MANAGED_HANDLER, False)]
         assert len(managed) == 1
         assert root.level == logging.INFO
     finally:

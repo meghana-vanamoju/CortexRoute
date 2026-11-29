@@ -41,9 +41,7 @@ def _app() -> Starlette:
 def _get(path: str, headers: dict[str, str] | None = None) -> httpx.Response:
     async def run() -> httpx.Response:
         transport = httpx.ASGITransport(app=_app())
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://test"
-        ) as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             return await client.get(path, headers=headers)
 
     return asyncio.run(run())
@@ -73,9 +71,7 @@ def test_concurrent_request_contexts_are_isolated() -> None:
 
     async def run() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=_app())
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://test"
-        ) as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             responses: list[httpx.Response] = list(
                 await asyncio.gather(
                     *(
