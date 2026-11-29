@@ -10,6 +10,15 @@ from cortexroute.domain import (
     Retryability,
 )
 
+
+class ProviderInvocationError(RuntimeError):
+    """Sanitized adapter failure carrying a normalized error only."""
+
+    def __init__(self, error: NormalizedError) -> None:
+        self.error = error
+        super().__init__(error.message)
+
+
 _SAFE_MESSAGES: dict[FailureCode, str] = {
     FailureCode.INVALID_REQUEST: "Request could not be processed.",
     FailureCode.MISSING_CREDENTIAL: "Provider credential is unavailable.",
