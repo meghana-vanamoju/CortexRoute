@@ -1,0 +1,163 @@
+# CortexRoute repository exclusions
+#
+# Scope: Ignore local environments, secrets, caches, generated outputs, local
+# databases, downloaded model weights, sensitive datasets, and raw provider
+# responses. Do not ignore source code, schemas, manifests, rubrics, approved
+# result summaries, or configuration templates.
+
+# ---------------------------------------------------------------------------
+# Environment and secret files
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+*.key.json
+*.p12
+*.pfx
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+credentials.json
+token.json
+tokens.json
+service-account*.json
+.netrc
+.htpasswd
+
+# ---------------------------------------------------------------------------
+# Python environments, caches, and build outputs
+# ---------------------------------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+junit.xml
+
+build/
+dist/
+*.egg-info/
+.eggs/
+.pdm-build/
+.pybuilder/
+site/
+
+# ---------------------------------------------------------------------------
+# Notebooks, editors, and operating-system noise
+# ---------------------------------------------------------------------------
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+.idea/
+.vscode/
+
+# ---------------------------------------------------------------------------
+# Logs and sensitive runtime traces
+# ---------------------------------------------------------------------------
+logs/**
+!logs/.gitkeep
+*.log
+*.trace
+
+# Raw prompt/response traces if produced by local tooling.
+prompt-traces/**
+response-traces/**
+
+# ---------------------------------------------------------------------------
+# Local databases and transient database files
+# ---------------------------------------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# ---------------------------------------------------------------------------
+# Downloaded model weights, caches, and generated model binaries
+# ---------------------------------------------------------------------------
+models/cache/**
+models/weights/**
+models/artifacts/**
+.cache/huggingface/**
+.cache/ollama/**
+
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.h5
+*.keras
+*.joblib
+*.pkl
+*.pickle
+
+# ---------------------------------------------------------------------------
+# Sensitive datasets, downloads, and local evidence
+# Keep data/manifests/, data/reference/, docs/rubrics/, and configs/ tracked.
+# ---------------------------------------------------------------------------
+data/private/**
+data/raw/**
+data/downloads/**
+data/external/downloaded/**
+data/cache/**
+
+evidence/raw/**
+evidence/private/**
+results/raw/**
+results/generated/**
+
+*.pii.*
+*.sensitive.*
+
+# ---------------------------------------------------------------------------
+# Generated experiment artifacts
+# Manifests, schemas, rubrics, scripts, and approved summaries remain tracked.
+# ---------------------------------------------------------------------------
+artifacts/**
+!artifacts/.gitkeep
+runs/**
+outputs/**
+generated/**
+
+.mlruns/
+wandb/
+lightning_logs/
+tensorboard/
+
+reports/generated/**
+docs/generated/**
+
+# ---------------------------------------------------------------------------
+# Temporary files
+# ---------------------------------------------------------------------------
+*.tmp
+*.temp
+*.bak
+*.orig
