@@ -31,6 +31,9 @@ jobs:
           python-version: "3.13.5"
           enable-cache: true
 
+      - name: Install pinned Python
+        run: uv python install 3.13.5
+
       - name: Verify pinned tools
         run: |
           uv --version
