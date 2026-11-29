@@ -18,6 +18,12 @@
 |---|---|---|
 | [0004 — Stage 2 foundation tooling and application boundary](0004-stage-2-foundation.md) | Isolated locked tooling, typed settings, safe logging, minimal FastAPI foundation, and reproducible CI. | `[Accepted]` and `[Implemented]`; provider and research components remain out of scope. |
 
+## Accepted in Stage 3
+
+| ADR | Title | Status |
+|---|---|---|
+| [0005 — Stage 3 model registry and provider integrations](0005-stage-3-registry-and-providers.md) | Versioned registry, provider-neutral contracts, mock-tested HTTPX adapters, internal-only execution, bounded telemetry. | `[Accepted]` for Stage 3A; live verification requires Stage 3B approval. |
+
 ## Evidence labels
 
 `[Accepted]` means the engineering decision is approved for planning. It does not mean the tooling has been implemented, validated in isolation, or authorized for live use. `[Pending Verification]` and `[Pending Decision]` items inside each record remain open.
