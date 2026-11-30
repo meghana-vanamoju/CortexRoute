@@ -727,10 +727,25 @@ def test_linux_resource_monitor_generic_read_failure(tmp_path: Path) -> None:
     meminfo = tmp_path / "meminfo"
     meminfo.write_text("MemTotal: 1 kB\nMemAvailable: 1 kB\n", encoding="utf-8")
     monitor = LinuxProcResourceMonitor(ResourcePolicy.for_llama3_2(), meminfo_path=meminfo)
-    monitor._read_meminfo = lambda: (_ for _ in ()).throw(ValueError("bad"))  # type: ignore[method-assign]
+    monitor.sample = lambda: (_ for _ in ()).throw(ValueError("bad"))  # type: ignore[method-assign]
 
-    with pytest.raises(ResourcePressureError):
-        monitor.sample()
+    import asyncio
+
+    async def run() -> None:
+        with pytest.raises(ResourcePressureError):
+            await monitor.monitor(
+                ResourceSnapshot(
+                    timestamp_utc=__import__(
+                        "cortexroute.verification.records", fromlist=["utc_now"]
+                    ).utc_now(),
+                    available_ram_bytes=1,
+                    swap_total_bytes=0,
+                    swap_used_bytes=0,
+                ),
+                asyncio.Event(),
+            )
+
+    asyncio.run(run())
 
 
 def test_git_info_returns_none_on_subprocess_failure(monkeypatch: pytest.MonkeyPatch) -> None:
