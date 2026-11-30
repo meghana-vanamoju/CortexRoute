@@ -150,3 +150,37 @@ The CLI now reports `http_request_dispatched`, `response_received`, `successful_
 Resource-policy semantics are documented: the configured memory threshold applies to both preflight and continuous monitoring. The configured swap-growth threshold applies to growth observed during continuous monitoring. Model loading may therefore be rejected despite adequate initial resources if swap growth exceeds the configured bound.
 
 No resource thresholds, timeouts, authorization rules or safety controls were changed.
+
+## Successful local inference evidence
+
+Historical run ID: `verify-958fd437eeb34758975c15b20426279c`.
+
+Original record: `/tmp/cortexroute-verification.Lr9evG/llama-verification.json`.
+
+External preserved copy: `~/Documents/CortexRoute-evidence/stage-3b/llama-attempt-03-original.json`.
+
+SHA-256 of both copies: `6867d6b54b6c4b5ac9f8a372f8f09c8f91ef1c03d603998c8757ec9a757ef08e`.
+
+The third authorized attempt completed successfully according to the execution record. Its evidence classification was initially incorrect and was corrected in later commits. Independent Ollama service-log corroboration is unavailable.
+
+Measurements from the original record:
+
+- End-to-end latency: `9902.956781996181 ms`.
+- Provider-reported load duration: `8101.755012 ms`.
+- Provider-reported evaluation duration: `90.503 ms`.
+- Provider-reported total duration: `9859.731353 ms`.
+- Software duration: `9862.295989 ms`.
+- Input tokens: `30`.
+- Output tokens: `2`.
+- Total tokens: `32`.
+- Finish reason: `stop`.
+- Initial available RAM: `10769518592` bytes, approximately `10.03 GiB`.
+- Final recorded available RAM: `8610463744` bytes, approximately `8.02 GiB`.
+- Initial swap used: `2575826944` bytes.
+- Final swap used: `2571108352` bytes.
+
+The two resource snapshots are point-in-time observations, not continuous minimum or peak measurements.
+
+The record does not contain generated response text. The smoke test establishes successful normalized inference, provider/model identity and execution bounds. It does not establish exact response compliance, model quality, reliability or routing suitability.
+
+No quality, reliability or routing conclusion should be drawn from this single smoke test.
