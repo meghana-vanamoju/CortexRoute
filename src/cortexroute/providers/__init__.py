@@ -7,15 +7,27 @@ from cortexroute.providers.errors import (
     retryability_for,
     sanitize_exception_code,
 )
+from cortexroute.providers.http_utils import (
+    ManagedHttpClient,
+    create_managed_client,
+    error_from_response,
+    failure_code_for_status,
+    validate_provider_url,
+)
 from cortexroute.providers.simulation import SimulationFailure, SimulationProvider
 
 __all__ = [
     "AdapterHealth",
+    "ManagedHttpClient",
     "ProviderAdapter",
     "ProviderInvocationError",
     "SimulationFailure",
     "SimulationProvider",
     "build_error",
+    "create_managed_client",
+    "error_from_response",
+    "failure_code_for_status",
     "retryability_for",
     "sanitize_exception_code",
+    "validate_provider_url",
 ]
