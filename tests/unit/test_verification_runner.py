@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from cortexroute.domain import (
+    CostEstimate,
     EvidenceSource,
     ExecutionRequest,
     FailureCode,
@@ -293,7 +294,8 @@ def test_model_digest_mismatch_fails() -> None:
 
     assert outcome.invoked is False
     assert outcome.record.failure_code is not None
-    assert outcome.record.failure_code.value == "served_model_mismatch"
+    assert outcome.record.failure_code.value == "policy_rejection"
+    assert outcome.record.diagnostic_reason == "model_digest_mismatch"
 
 
 def test_unrelated_loaded_model_fails() -> None:
@@ -570,7 +572,8 @@ def test_model_revision_mismatch_fails() -> None:
 
     assert outcome.invoked is False
     assert outcome.record.failure_code is not None
-    assert outcome.record.failure_code.value == "served_model_mismatch"
+    assert outcome.record.failure_code.value == "policy_rejection"
+    assert outcome.record.diagnostic_reason == "revision_mismatch"
 
 
 def test_transport_failure_is_sanitized() -> None:
@@ -813,3 +816,145 @@ def test_unauthorized_real_attempt_is_not_executed() -> None:
     assert outcome.record.execution_status == "failure"
     assert outcome.record.diagnostic_reason == "authorization_required"
     assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
+
+
+def test_production_provenance_selection() -> None:
+    response = _response().model_copy(update={"evidence_source": EvidenceSource.PROVIDER_REPORTED})
+    adapter = FakeAdapter(response=response)
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.evidence_classification is EvidenceClassification.INFERENCE_VERIFIED
+    assert outcome.record.adapter_invoked is True
+
+
+def test_mock_transport_execution_remains_mock_verified() -> None:
+    adapter = FakeAdapter()
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.evidence_classification is EvidenceClassification.MOCK_VERIFIED
+
+
+def test_failed_real_attempt_remains_failed_real_attempt() -> None:
+    adapter = FakeAdapter(error=RuntimeError("provider failure"))
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.evidence_classification is EvidenceClassification.FAILED_REAL_ATTEMPT
+
+
+def test_early_rejection_remains_not_executed() -> None:
+    runner = _runner()
+    policy = VerificationPolicy.local_authorized_for("ollama/llama3.2:latest")
+    object.__setattr__(policy, "local_authorized", False)
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
+
+
+def test_dry_run_classification_is_not_executed() -> None:
+    runner = _runner()
+    policy = VerificationPolicy.dry_run_for()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
+
+
+def test_simulation_classification_is_simulated() -> None:
+    runner = _runner()
+    policy = VerificationPolicy.simulation()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.evidence_classification is EvidenceClassification.SIMULATED
+
+
+def test_null_cost_produces_null_cost_evidence() -> None:
+    adapter = FakeAdapter(response=_response().model_copy(update={"synthetic_cost": None}))
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.cost is None
+    assert outcome.record.cost_evidence_source is None
+
+
+def test_independent_cost_provenance_when_cost_present() -> None:
+    from decimal import Decimal
+
+    cost = CostEstimate(
+        amount=Decimal("0.01"),
+        source="provider-reported",
+        basis="provider reported synthetic fixture",
+    )
+    response = _response().model_copy(
+        update={
+            "evidence_source": EvidenceSource.PROVIDER_REPORTED,
+            "synthetic_cost": cost,
+        }
+    )
+    adapter = FakeAdapter(response=response)
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.cost is not None
+    assert outcome.record.cost_evidence_source is EvidenceSource.PROVIDER_REPORTED
+
+
+def test_valid_digest_propagates_into_record() -> None:
+    inspector = FakeInspector(
+        OllamaModelInspection(model_name="llama3.2:latest", digest="digest-123")
+    )
+    runner = _runner(inspector=inspector)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.model_digest == "digest-123"
+    assert outcome.record.model_revision is None
+
+
+def test_missing_digest_rejected_when_pinned() -> None:
+    inspector = FakeInspector(OllamaModelInspection(model_name="llama3.2:latest", digest=None))
+    runner = _runner(inspector=inspector)
+    policy = VerificationPolicy.local_authorized_for(
+        "ollama/llama3.2:latest",
+        expected_model_digest="digest-123",
+    )
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+    assert outcome.record.diagnostic_reason == "model_digest_missing"
+
+
+def test_pinned_digest_mismatch_rejected_before_dispatch() -> None:
+    inspector = FakeInspector(OllamaModelInspection(model_name="llama3.2:latest", digest="wrong"))
+    runner = _runner(inspector=inspector)
+    policy = VerificationPolicy.local_authorized_for(
+        "ollama/llama3.2:latest",
+        expected_model_digest="digest-123",
+    )
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+    assert outcome.record.diagnostic_reason == "model_digest_mismatch"

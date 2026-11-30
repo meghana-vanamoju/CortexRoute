@@ -276,3 +276,58 @@ def test_inspect_model_reads_digest_and_loaded_models() -> None:
         await provider.aclose()
 
     asyncio.run(run())
+
+
+def test_inspect_model_rejects_malformed_digest() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"model": "llama3.2:latest"})
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": []})
+        if request.url.path == "/api/tags":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "llama3.2:latest", "digest": "bad digest"}]},
+            )
+        return httpx.Response(404)
+
+    harness = _harness(handler)
+
+    async def run() -> None:
+        provider = OllamaProvider(_model(), harness.base_url, client=harness.client())
+        with pytest.raises(ProviderInvocationError) as error:
+            await provider.inspect_model()
+        assert error.value.error.code is FailureCode.INVALID_RESPONSE
+        await provider.aclose()
+
+    asyncio.run(run())
+
+
+def test_inspect_model_rejects_ambiguous_model_identity() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"model": "llama3.2:latest"})
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": []})
+        if request.url.path == "/api/tags":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {"name": "llama3.2:latest", "digest": "digest-1"},
+                        {"name": "llama3.2:latest", "digest": "digest-2"},
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    harness = _harness(handler)
+
+    async def run() -> None:
+        provider = OllamaProvider(_model(), harness.base_url, client=harness.client())
+        with pytest.raises(ProviderInvocationError) as error:
+            await provider.inspect_model()
+        assert error.value.error.code is FailureCode.INVALID_RESPONSE
+        await provider.aclose()
+
+    asyncio.run(run())

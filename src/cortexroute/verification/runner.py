@@ -296,28 +296,17 @@ class VerificationRunner:
                 name != model.provider_model_id for name in inspection.loaded_models
             ):
                 raise PolicyRejectionError.single("loaded_models", "unrelated_models_loaded")
-            if (
-                policy.expected_model_digest is not None
-                and inspection.digest is not None
-                and inspection.digest != policy.expected_model_digest
-            ):
-                raise ProviderInvocationError(
-                    build_error(
-                        FailureCode.SERVED_MODEL_MISMATCH,
-                        evidence_source=EvidenceSource.MOCK_VERIFIED,
-                    )
-                )
+            if policy.expected_model_digest is not None:
+                if inspection.digest is None:
+                    raise PolicyRejectionError.single("model_digest", "missing")
+                if inspection.digest != policy.expected_model_digest:
+                    raise PolicyRejectionError.single("model_digest", "mismatch")
             if (
                 model.model_revision is not None
                 and inspection.digest is not None
                 and inspection.digest != model.model_revision
             ):
-                raise ProviderInvocationError(
-                    build_error(
-                        FailureCode.SERVED_MODEL_MISMATCH,
-                        evidence_source=EvidenceSource.MOCK_VERIFIED,
-                    )
-                )
+                raise PolicyRejectionError.single("model_digest", "revision_mismatch")
 
             adapter = self._adapter_builder(model) if self._adapter_builder is not None else None
             if adapter is None or adapter.provider_name != ProviderName.OLLAMA.value:
@@ -693,7 +682,11 @@ class VerificationRunner:
         if field == "loaded_models":
             return "unrelated_model_loaded"
         if field == "model_digest":
-            return "model_digest_mismatch"
+            if code == "missing":
+                return "model_digest_missing"
+            if code == "mismatch":
+                return "model_digest_mismatch"
+            return code or "policy_rejection"
         if field == "adapter":
             return "adapter_initialization_failed"
         if field == "resources":
@@ -779,12 +772,7 @@ class VerificationRunner:
         if response.evidence_source is EvidenceSource.SIMULATED:
             return EvidenceClassification.SIMULATED
         if response.evidence_source is EvidenceSource.MOCK_VERIFIED:
-            if (
-                adapter_health_evidence is EvidenceSource.MOCK_VERIFIED
-                or adapter_health_evidence is None
-            ):
-                return EvidenceClassification.MOCK_VERIFIED
-            return EvidenceClassification.INFERENCE_VERIFIED
+            return EvidenceClassification.MOCK_VERIFIED
         if response.evidence_source is EvidenceSource.PROVIDER_REPORTED and policy.executes:
             return EvidenceClassification.INFERENCE_VERIFIED
         if response.evidence_source is EvidenceSource.PROVIDER_REPORTED:
