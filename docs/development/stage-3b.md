@@ -130,3 +130,23 @@ Corrections implemented:
 - Ollama requests now include `keep_alive: 0` and `options.num_ctx` from the configured context limit.
 
 The production CLI wiring path is now covered by an HTTPX `MockTransport` integration test that verifies one `/api/chat` request and the required payload.
+
+## Phase 2A corrections
+
+The second authorized Llama attempt failed with `policy_rejection` and `unknown_provider_error`.
+
+The exact monitor trigger was not recorded because the original `ResourcePressureError` was normalized before its diagnostic reason was extracted. The corrected runner preserves the diagnostic reason and records bounded resource measurements when available.
+
+Corrected evidence semantics:
+
+- `simulated`: actual simulated execution.
+- `dry-run`/`not-executed`: no inference execution attempted.
+- `mock-verified`: actual mocked execution.
+- `failed-real-attempt`: authorized real execution attempted without successful validated inference.
+- `inference-verified`: successful validated real inference.
+
+The CLI now reports `http_request_dispatched`, `response_received`, `successful_inference`, and `diagnostic_reason`.
+
+Resource-policy semantics are documented: the configured memory threshold applies to both preflight and continuous monitoring. The configured swap-growth threshold applies to growth observed during continuous monitoring. Model loading may therefore be rejected despite adequate initial resources if swap growth exceeds the configured bound.
+
+No resource thresholds, timeouts, authorization rules or safety controls were changed.
