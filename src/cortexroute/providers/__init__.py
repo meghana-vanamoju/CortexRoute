@@ -7,6 +7,7 @@ from cortexroute.providers.errors import (
     retryability_for,
     sanitize_exception_code,
 )
+from cortexroute.providers.groq import GroqProvider
 from cortexroute.providers.http_utils import (
     ManagedHttpClient,
     create_managed_client,
@@ -19,6 +20,7 @@ from cortexroute.providers.simulation import SimulationFailure, SimulationProvid
 
 __all__ = [
     "AdapterHealth",
+    "GroqProvider",
     "ManagedHttpClient",
     "OllamaProvider",
     "ProviderAdapter",
