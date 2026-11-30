@@ -233,3 +233,35 @@ def test_caller_owned_client_remains_open() -> None:
         await client.aclose()
 
     asyncio.run(run())
+
+
+def test_inspect_model_reads_digest_and_loaded_models() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(
+                200,
+                json={
+                    "model": "llama3.2:latest",
+                    "digest": "digest-123",
+                    "model_info": {"llama.context_length": 131072},
+                },
+            )
+        if request.url.path == "/api/ps":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "llama3.2:latest"}, {"name": "qwen3:8b"}]},
+            )
+        return httpx.Response(404)
+
+    harness = _harness(handler)
+
+    async def run() -> None:
+        provider = OllamaProvider(_model(), harness.base_url, client=harness.client())
+        inspection = await provider.inspect_model()
+        assert inspection.model_name == "llama3.2:latest"
+        assert inspection.digest == "digest-123"
+        assert inspection.context_length == 131072
+        assert inspection.loaded_models == ("llama3.2:latest", "qwen3:8b")
+        await provider.aclose()
+
+    asyncio.run(run())
