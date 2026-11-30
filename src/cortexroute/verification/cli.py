@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from cortexroute.domain import ProviderName
+from cortexroute.providers.ollama import OllamaProvider
 from cortexroute.registry import load_model_registry
 from cortexroute.verification import (
     VerificationMode,
@@ -97,13 +98,17 @@ def _write_record(path: Path, record: VerificationRecord) -> None:
         handle.write("\n")
 
 
-def _print_summary(record: VerificationRecord) -> None:
+def _print_summary(record: VerificationRecord, invoked: bool = False) -> None:
     print(f"verification_status={record.execution_status}")
     print(f"provider={record.requested_provider.value}")
     print(f"model={record.requested_model_key}")
     print(f"authorization={record.execution_authorization}")
     print(f"request_count={record.request_count}")
-    print(f"invoked={record.execution_status not in {'dry_run', 'not_executed'}}")
+    print(f"adapter_invoked={record.adapter_invoked}")
+    print(f"invoked={invoked}")
+    print(f"response_received={record.response_received}")
+    print(f"successful_inference={record.successful_inference}")
+    print(f"diagnostic_reason={record.diagnostic_reason or 'none'}")
     print(f"failure_code={record.failure_code.value if record.failure_code else 'none'}")
     print(f"usage_input={record.usage.input_tokens}")
     print(f"usage_output={record.usage.output_tokens}")
@@ -112,15 +117,39 @@ def _print_summary(record: VerificationRecord) -> None:
     print(f"evidence={record.evidence_classification.value}")
 
 
-async def _run(args: argparse.Namespace) -> int:
+async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
     try:
         policy = _policy_from_args(args)
     except Exception as exc:  # noqa: BLE001 - CLI failures are sanitized
         print(f"verification_error={type(exc).__name__}")
         return 1
 
+    registry = load_model_registry()
+    adapter_builder = None
+    model_inspector = None
+    if policy.executes:
+        try:
+            model = registry.get_model(policy.model_key)
+            provider_spec = registry.get_provider(ProviderName.OLLAMA)
+            provider = OllamaProvider(
+                model,
+                timeout_seconds=policy.resource_policy.timeout_seconds,
+                provider_spec=provider_spec,
+                client=client,
+            )
+            def adapter_builder(selected_model: Any) -> Any:
+                return provider
+
+            def model_inspector(selected_model: Any) -> Any:
+                return provider.inspect_model()
+        except Exception as exc:  # noqa: BLE001 - CLI failures are sanitized
+            print(f"verification_error={type(exc).__name__}")
+            return 1
+
     runner = VerificationRunner(
-        load_model_registry(),
+        registry,
+        adapter_builder=adapter_builder,
+        model_inspector=model_inspector,
         resource_monitor_factory=lambda resource_policy: LinuxProcResourceMonitor(resource_policy),
         git_info=_git_info,
     )
@@ -130,7 +159,7 @@ async def _run(args: argparse.Namespace) -> int:
         print(f"verification_error={type(exc).__name__}")
         return 1
 
-    _print_summary(outcome.record)
+    _print_summary(outcome.record, outcome.invoked)
     if args.record_output is not None:
         try:
             _write_record(args.record_output, outcome.record)
@@ -157,10 +186,10 @@ def _git_info() -> tuple[str | None, bool | None]:
         return None, None
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, client: Any = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    return asyncio.run(_run(args))
+    return asyncio.run(_run(args, client=client))
 
 
 if __name__ == "__main__":

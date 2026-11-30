@@ -41,6 +41,7 @@ class EvidenceClassification(StrEnum):
     LOCALLY_OBSERVED = "locally-observed"
     MOCK_VERIFIED = "mock-verified"
     INFERENCE_VERIFIED = "inference-verified"
+    NOT_EXECUTED = "not-executed"
     SIMULATED = "simulated"
     MEASURED = "measured"
     ESTIMATED = "estimated"
@@ -89,6 +90,11 @@ class VerificationRecord(BaseModel):
     synthetic_prompt_id: str
     execution_status: Literal["success", "failure", "dry_run", "not_executed"]
     request_count: int = Field(ge=1, le=1)
+    adapter_invoked: bool = False
+    http_request_dispatched: bool | None = None
+    response_received: bool = False
+    successful_inference: bool = False
+    diagnostic_reason: str | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
     finish_reason: FinishReason | None = None
     end_to_end_latency_ms: float | None = Field(default=None, ge=0.0)
@@ -147,6 +153,15 @@ class VerificationRecord(BaseModel):
             return value
         if isinstance(value, str) and not _EVIDENCE_LABEL.fullmatch(value):
             raise ValueError("evidence classification is invalid")
+        return value
+
+    @field_validator("diagnostic_reason")
+    @classmethod
+    def _validate_diagnostic_reason(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not re.fullmatch(r"^[a-z][a-z0-9_-]{0,63}$", value):
+            raise ValueError("diagnostic reason is invalid")
         return value
 
 

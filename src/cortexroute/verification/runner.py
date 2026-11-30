@@ -40,7 +40,11 @@ from cortexroute.providers.errors import (
     sanitize_exception_code,
 )
 from cortexroute.registry import ModelRegistry
-from cortexroute.verification.policy import VerificationLockError, VerificationPolicy
+from cortexroute.verification.policy import (
+    VerificationLockError,
+    VerificationMode,
+    VerificationPolicy,
+)
 from cortexroute.verification.records import (
     EvidenceClassification,
     OllamaModelInspection,
@@ -252,8 +256,8 @@ class VerificationRunner:
             if adapter is None or adapter.provider_name != ProviderName.OLLAMA.value:
                 raise PolicyRejectionError.single("adapter", "not_available")
             adapter_health = adapter.health()
-            if not adapter_health.configured or not adapter_health.invocation_allowed:
-                raise PolicyRejectionError.single("adapter_health", "not_invocation_ready")
+            if not adapter_health.configured:
+                raise PolicyRejectionError.single("adapter_health", "not_configured")
 
             request = ExecutionRequest(
                 request_id=f"verify-{uuid.uuid4().hex}",
@@ -359,6 +363,11 @@ class VerificationRunner:
             synthetic_prompt_id=policy.synthetic_prompt_id,
             execution_status="success" if response is not None and error is None else "failure",
             request_count=policy.request_count,
+            adapter_invoked=invoked,
+            http_request_dispatched=invoked if invoked else None,
+            response_received=response is not None,
+            successful_inference=response is not None and error is None,
+            diagnostic_reason=self._diagnostic_reason(policy, error),
             usage=response.usage if response is not None else TokenUsage(),
             finish_reason=response.finish_reason if response is not None else None,
             end_to_end_latency_ms=elapsed_ms if response is not None else None,
@@ -396,6 +405,11 @@ class VerificationRunner:
             synthetic_prompt_id=policy.synthetic_prompt_id,
             execution_status="dry_run" if policy.dry_run else "not_executed",
             request_count=policy.request_count,
+            adapter_invoked=False,
+            http_request_dispatched=None,
+            response_received=False,
+            successful_inference=False,
+            diagnostic_reason=None,
             usage=TokenUsage(),
             finish_reason=None,
             end_to_end_latency_ms=None,
@@ -431,8 +445,10 @@ class VerificationRunner:
                 sanitize_exception_code(error), evidence_source=EvidenceSource.MOCK_VERIFIED
             )
         else:
+            assert isinstance(error, Exception)
             normalized_error = build_error(
-                sanitize_exception_code(error), evidence_source=EvidenceSource.MOCK_VERIFIED
+                sanitize_exception_code(error),
+                evidence_source=EvidenceSource.MOCK_VERIFIED,
             )
         record = VerificationRecord(
             verification_run_id=f"verify-{uuid.uuid4().hex}",
@@ -447,10 +463,15 @@ class VerificationRunner:
             reported_served_model_id=None,
             model_digest=None,
             model_revision=model.model_revision if model is not None else None,
-            execution_authorization="local_authorized",
+            execution_authorization="local_authorized" if policy.executes else "dry_run",
             synthetic_prompt_id=policy.synthetic_prompt_id,
             execution_status="failure",
             request_count=policy.request_count,
+            adapter_invoked=invoked,
+            http_request_dispatched=invoked if invoked else None,
+            response_received=False,
+            successful_inference=False,
+            diagnostic_reason=self._diagnostic_reason(policy, error),
             usage=TokenUsage(),
             finish_reason=None,
             end_to_end_latency_ms=None,
@@ -459,8 +480,8 @@ class VerificationRunner:
             cost=None,
             cost_evidence_source=None,
             failure_code=normalized_error.code,
-            evidence_classification=EvidenceClassification.MOCK_VERIFIED
-            if normalized_error.evidence_source is EvidenceSource.MOCK_VERIFIED
+            evidence_classification=EvidenceClassification.NOT_EXECUTED
+            if policy.mode is VerificationMode.LOCAL
             else EvidenceClassification.SIMULATED,
         )
         return VerificationOutcome(record=record, invoked=invoked)
@@ -486,6 +507,60 @@ class VerificationRunner:
         output_tokens = response.usage.output_tokens
         if output_tokens is not None and output_tokens > policy.resource_policy.output_limit:
             raise PolicyRejectionError.single("output_tokens", "ceiling_exceeded")
+
+    @staticmethod
+    def _diagnostic_reason(
+        policy: VerificationPolicy, error: Exception | NormalizedError | None
+    ) -> str | None:
+        if error is None:
+            return None
+        if isinstance(error, PolicyRejectionError):
+            issue = error.issues[0] if error.issues else None
+            field = issue.field if issue is not None else ""
+            code = issue.code if issue is not None else ""
+            reasons = {
+                ("verification_dependencies", "required"): "verification_dependencies_missing",
+                ("local_authorization", "required"): "authorization_required",
+                ("model_key", "not_allowlisted"): "model_not_allowlisted",
+                ("provider", "not_allowlisted"): "provider_not_allowlisted",
+                ("request_count", "must_be_one"): "request_count_invalid",
+                ("synthetic_prompt_id", "not_allowlisted"): "prompt_not_allowlisted",
+                ("resource_policy", "model_mismatch"): "resource_policy_mismatch",
+                ("loaded_models", "unrelated_models_loaded"): "unrelated_model_loaded",
+                ("model_digest", "mismatch"): "model_digest_mismatch",
+                ("process_lock", "busy"): "verification_lock_busy",
+                ("adapter", "not_available"): "adapter_initialization_failed",
+                ("adapter_health", "not_invocation_ready"): "adapter_not_invocation_ready",
+                ("model_inspection", "invalid"): "model_inspection_invalid",
+                ("model_provider", "mismatch"): "model_provider_mismatch",
+                ("response_provider", "mismatch"): "response_provider_mismatch",
+                ("requested_model_id", "mismatch"): "requested_model_mismatch",
+                ("output_tokens", "ceiling_exceeded"): "output_ceiling_exceeded",
+            }
+            if (field, code) in reasons:
+                return reasons[(field, code)]
+            if field == "resources":
+                if code == "memory_pressure":
+                    return "insufficient_available_memory"
+                if code == "swap_growth":
+                    return "excessive_swap_growth"
+                if code == "unavailable":
+                    return "resource_monitor_unavailable"
+                return "resource_policy_rejected"
+            return code or "policy_rejection"
+        if isinstance(error, ProviderInvocationError):
+            if error.error.code is FailureCode.TIMEOUT:
+                return "timeout"
+            if error.error.code is FailureCode.CANCELLATION:
+                return "cancellation"
+            if error.error.code is FailureCode.SERVED_MODEL_MISMATCH:
+                return "served_model_mismatch"
+            return error.error.code.value
+        if isinstance(error, TimeoutError):
+            return "timeout"
+        if isinstance(error, asyncio.CancelledError):
+            return "cancellation"
+        return sanitize_exception_code(error).value  # type: ignore[arg-type]
 
     @staticmethod
     def _classify(
