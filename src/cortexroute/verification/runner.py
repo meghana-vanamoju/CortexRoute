@@ -48,6 +48,7 @@ from cortexroute.verification.policy import (
 from cortexroute.verification.records import (
     EvidenceClassification,
     OllamaModelInspection,
+    ResourceFailureMeasurements,
     ResourceSnapshot,
     VerificationRecord,
     utc_now,
@@ -72,6 +73,31 @@ class LinuxProcResourceMonitor:
     def __init__(self, policy: Any, meminfo_path: Path = Path("/proc/meminfo")) -> None:
         self._policy = policy
         self._meminfo_path = meminfo_path
+        self._baseline_sample: ResourceSnapshot | None = None
+        self._last_sample: ResourceSnapshot | None = None
+        self._minimum_available_ram_bytes: int | None = None
+        self._maximum_swap_growth_bytes: int = 0
+        self._triggering_reason: str | None = None
+
+    @property
+    def baseline_sample(self) -> ResourceSnapshot | None:
+        return self._baseline_sample
+
+    @property
+    def last_sample(self) -> ResourceSnapshot | None:
+        return self._last_sample
+
+    @property
+    def minimum_available_ram_bytes(self) -> int | None:
+        return self._minimum_available_ram_bytes
+
+    @property
+    def maximum_swap_growth_bytes(self) -> int:
+        return self._maximum_swap_growth_bytes
+
+    @property
+    def triggering_reason(self) -> str | None:
+        return self._triggering_reason
 
     def sample(self) -> ResourceSnapshot:
         values = self._read_meminfo()
@@ -81,27 +107,48 @@ class LinuxProcResourceMonitor:
         swap_free = values.get("SwapFree", 0)
         if available is None or total is None:
             raise ResourcePressureError.single("resources", "unavailable")
-        return ResourceSnapshot(
+        sample = ResourceSnapshot(
             timestamp_utc=utc_now(),
             available_ram_bytes=available,
             swap_total_bytes=swap_total,
             swap_used_bytes=max(0, swap_total - swap_free),
         )
+        if self._baseline_sample is None:
+            self._baseline_sample = sample
+        self._last_sample = sample
+        if (
+            self._minimum_available_ram_bytes is None
+            or available < self._minimum_available_ram_bytes
+        ):
+            self._minimum_available_ram_bytes = available
+        growth = sample.swap_used_bytes - self._baseline_sample.swap_used_bytes
+        if growth > self._maximum_swap_growth_bytes:
+            self._maximum_swap_growth_bytes = growth
+        return sample
 
     async def monitor(self, baseline: ResourceSnapshot, stop_event: asyncio.Event) -> None:
+        self._baseline_sample = baseline
+        self._last_sample = baseline
+        if self._minimum_available_ram_bytes is None:
+            self._minimum_available_ram_bytes = baseline.available_ram_bytes
         while not stop_event.is_set():
             try:
                 sample = self.sample()
             except ResourcePressureError:
                 raise
             except Exception as exc:
+                self._triggering_reason = "resource_monitor_unavailable"
                 raise ResourcePressureError.single("resources", "unavailable") from exc
             if sample.available_ram_bytes < self._policy.min_available_ram_bytes:
+                self._triggering_reason = "insufficient_available_memory"
+                self._last_sample = sample
                 raise ResourcePressureError.single("resources", "memory_pressure")
             if (
                 sample.swap_used_bytes - baseline.swap_used_bytes
                 > self._policy.max_swap_growth_bytes
             ):
+                self._triggering_reason = "excessive_swap_growth"
+                self._last_sample = sample
                 raise ResourcePressureError.single("resources", "swap_growth")
             await asyncio.sleep(0.25)
 
@@ -175,21 +222,39 @@ class VerificationRunner:
         try:
             policy.validate()
         except PolicyRejectionError as exc:
-            return self._failure(policy, exc, invoked=False, samples=())
+            return self._failure(
+                policy,
+                exc,
+                invoked=False,
+                samples=(),
+                diagnostic_reason=self._policy_diagnostic_reason(exc),
+            )
 
         if not policy.executes:
             return self._not_executed(policy)
 
         if self._adapter_builder is None or self._model_inspector is None:
             error = PolicyRejectionError.single("verification_dependencies", "required")
-            return self._failure(policy, error, invoked=False, samples=())
+            return self._failure(
+                policy,
+                error,
+                invoked=False,
+                samples=(),
+                diagnostic_reason="verification_dependencies_missing",
+            )
 
         lock = self._process_lock if self._process_lock is not None else FileProcessLock()
         try:
             with lock.acquire():
                 return await self._execute_local(policy)
         except VerificationLockError as exc:
-            return self._failure(policy, exc, invoked=False, samples=())
+            return self._failure(
+                policy,
+                exc,
+                invoked=False,
+                samples=(),
+                diagnostic_reason="verification_lock_busy",
+            )
 
     async def _execute_local(self, policy: VerificationPolicy) -> VerificationOutcome:
         started = self._clock()
@@ -197,6 +262,8 @@ class VerificationRunner:
         invoked = False
         response: NormalizedResponse | None = None
         error: NormalizedError | None = None
+        diagnostic_reason: str | None = None
+        resource_measurements: ResourceFailureMeasurements | None = None
         adapter: ProviderAdapter | None = None
         monitor_task: asyncio.Task[Any] | None = None
         stop_event = asyncio.Event()
@@ -317,16 +384,28 @@ class VerificationRunner:
                 raise ResourcePressureError.single("resources", "unavailable") from exc
 
         except asyncio.CancelledError:
+            diagnostic_reason = "execution_cancelled"
             error = build_error(
                 FailureCode.CANCELLATION, evidence_source=EvidenceSource.MOCK_VERIFIED
             )
         except TimeoutError:
+            diagnostic_reason = "verification_timeout"
             error = build_error(FailureCode.TIMEOUT, evidence_source=EvidenceSource.MOCK_VERIFIED)
         except ProviderInvocationError as exc:
+            diagnostic_reason = self._provider_diagnostic_reason(exc.error)
             error = exc.error
         except Exception as exc:  # noqa: BLE001 - all failures become sanitized outcomes
+            if isinstance(exc, ResourcePressureError):
+                diagnostic_reason = self._resource_diagnostic_reason(exc)
+            elif isinstance(exc, PolicyRejectionError):
+                diagnostic_reason = self._policy_diagnostic_reason(exc)
+            else:
+                diagnostic_reason = sanitize_exception_code(exc).value
             error = build_error(
                 sanitize_exception_code(exc), evidence_source=EvidenceSource.MOCK_VERIFIED
+            )
+            resource_measurements = self._resource_failure_measurements(
+                policy, monitor if "monitor" in locals() else None, samples, diagnostic_reason
             )
         finally:
             stop_event.set()
@@ -341,7 +420,16 @@ class VerificationRunner:
 
         elapsed_ms = (self._clock() - started) * 1000.0
         git_commit, git_dirty = self._git_info()
-        classification = self._classify(policy, response, invoked)
+        if response is not None and error is None:
+            classification = self._classify(policy, response, invoked)
+        elif policy.mode is VerificationMode.LOCAL:
+            classification = (
+                EvidenceClassification.FAILED_REAL_ATTEMPT
+                if invoked
+                else EvidenceClassification.NOT_EXECUTED
+            )
+        else:
+            classification = EvidenceClassification.SIMULATED
         record = VerificationRecord(
             verification_run_id=f"verify-{uuid.uuid4().hex}",
             timestamp_utc=utc_now(),
@@ -367,7 +455,8 @@ class VerificationRunner:
             http_request_dispatched=invoked if invoked else None,
             response_received=response is not None,
             successful_inference=response is not None and error is None,
-            diagnostic_reason=self._diagnostic_reason(policy, error),
+            diagnostic_reason=diagnostic_reason,
+            resource_failure_measurements=resource_measurements,
             usage=response.usage if response is not None else TokenUsage(),
             finish_reason=response.finish_reason if response is not None else None,
             end_to_end_latency_ms=elapsed_ms if response is not None else None,
@@ -429,6 +518,8 @@ class VerificationRunner:
         *,
         invoked: bool,
         samples: tuple[ResourceSnapshot, ...] | list[ResourceSnapshot],
+        diagnostic_reason: str | None = None,
+        resource_measurements: ResourceFailureMeasurements | None = None,
     ) -> VerificationOutcome:
         git_commit, git_dirty = self._git_info()
         model = None
@@ -471,7 +562,10 @@ class VerificationRunner:
             http_request_dispatched=invoked if invoked else None,
             response_received=False,
             successful_inference=False,
-            diagnostic_reason=self._diagnostic_reason(policy, error),
+            diagnostic_reason=diagnostic_reason
+            if diagnostic_reason is not None
+            else self._diagnostic_reason(policy, error),
+            resource_failure_measurements=resource_measurements,
             usage=TokenUsage(),
             finish_reason=None,
             end_to_end_latency_ms=None,
@@ -480,7 +574,9 @@ class VerificationRunner:
             cost=None,
             cost_evidence_source=None,
             failure_code=normalized_error.code,
-            evidence_classification=EvidenceClassification.NOT_EXECUTED
+            evidence_classification=EvidenceClassification.FAILED_REAL_ATTEMPT
+            if policy.mode is VerificationMode.LOCAL and invoked
+            else EvidenceClassification.NOT_EXECUTED
             if policy.mode is VerificationMode.LOCAL
             else EvidenceClassification.SIMULATED,
         )
@@ -561,6 +657,105 @@ class VerificationRunner:
         if isinstance(error, asyncio.CancelledError):
             return "cancellation"
         return sanitize_exception_code(error).value  # type: ignore[arg-type]
+
+    @staticmethod
+    def _resource_diagnostic_reason(exc: Exception) -> str:
+        issues = getattr(exc, "issues", None)
+        issue = issues[0] if issues else None
+        code = issue.code if issue is not None else ""
+        if code == "memory_pressure":
+            return "insufficient_available_memory"
+        if code == "swap_growth":
+            return "excessive_swap_growth"
+        if code == "unavailable":
+            return "resource_monitor_unavailable"
+        return "resource_policy_rejected"
+
+    @staticmethod
+    def _policy_diagnostic_reason(exc: PolicyRejectionError) -> str:
+        issue = exc.issues[0] if exc.issues else None
+        field = issue.field if issue is not None else ""
+        code = issue.code if issue is not None else ""
+        if field == "local_authorization":
+            return "authorization_required"
+        if field == "process_lock":
+            return "verification_lock_busy"
+        if field == "loaded_models":
+            return "unrelated_model_loaded"
+        if field == "model_digest":
+            return "model_digest_mismatch"
+        if field == "adapter":
+            return "adapter_initialization_failed"
+        if field == "resources":
+            if code == "memory_pressure":
+                return "insufficient_available_memory"
+            if code == "swap_growth":
+                return "excessive_swap_growth"
+            if code == "unavailable":
+                return "resource_monitor_unavailable"
+        return code or "policy_rejection"
+
+    @staticmethod
+    def _provider_diagnostic_reason(error: NormalizedError) -> str:
+        if error.code is FailureCode.TIMEOUT:
+            return "verification_timeout"
+        if error.code is FailureCode.CANCELLATION:
+            return "execution_cancelled"
+        if error.code is FailureCode.SERVED_MODEL_MISMATCH:
+            return "served_model_mismatch"
+        return error.code.value
+
+    @staticmethod
+    def _resource_failure_measurements(
+        policy: VerificationPolicy,
+        monitor: Any,
+        samples: list[ResourceSnapshot],
+        diagnostic_reason: str | None,
+    ) -> ResourceFailureMeasurements | None:
+        if diagnostic_reason not in {
+            "insufficient_available_memory",
+            "excessive_swap_growth",
+            "resource_monitor_unavailable",
+            "resource_policy_rejected",
+        }:
+            return None
+        baseline = samples[0] if samples else getattr(monitor, "baseline_sample", None)
+        triggering = getattr(monitor, "last_sample", None)
+        if triggering is None and samples:
+            triggering = samples[-1]
+        minimum = getattr(monitor, "minimum_available_ram_bytes", None)
+        if minimum is None and samples:
+            minimum = min(sample.available_ram_bytes for sample in samples)
+        maximum_growth = getattr(monitor, "maximum_swap_growth_bytes", None)
+        if maximum_growth is None and baseline is not None and triggering is not None:
+            maximum_growth = max(0, triggering.swap_used_bytes - baseline.swap_used_bytes)
+        if baseline is None and triggering is None and minimum is None and maximum_growth is None:
+            return None
+        return ResourceFailureMeasurements(
+            initial_available_ram_mib=baseline.available_ram_bytes // (1024**2)
+            if baseline is not None
+            else None,
+            triggering_available_ram_mib=triggering.available_ram_bytes // (1024**2)
+            if triggering is not None
+            else None,
+            minimum_observed_available_ram_mib=minimum // (1024**2)
+            if minimum is not None
+            else None,
+            initial_swap_used_mib=baseline.swap_used_bytes // (1024**2)
+            if baseline is not None
+            else None,
+            triggering_swap_used_mib=triggering.swap_used_bytes // (1024**2)
+            if triggering is not None
+            else None,
+            maximum_swap_growth_mib=maximum_growth // (1024**2)
+            if maximum_growth is not None
+            else None,
+            configured_min_available_ram_mib=policy.resource_policy.min_available_ram_bytes
+            // (1024**2),
+            configured_max_swap_growth_mib=policy.resource_policy.max_swap_growth_bytes
+            // (1024**2),
+            diagnostic_reason=diagnostic_reason,
+        )
 
     @staticmethod
     def _classify(

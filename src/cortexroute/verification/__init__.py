@@ -11,6 +11,7 @@ from cortexroute.verification.policy import (
 from cortexroute.verification.records import (
     EvidenceClassification,
     OllamaModelInspection,
+    ResourceFailureMeasurements,
     ResourceSnapshot,
     VerificationRecord,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "ALLOWED_LOCAL_PROVIDERS",
     "EvidenceClassification",
     "OllamaModelInspection",
+    "ResourceFailureMeasurements",
     "ResourcePolicy",
     "ResourceSnapshot",
     "VerificationLockError",

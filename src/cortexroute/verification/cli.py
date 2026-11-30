@@ -106,6 +106,7 @@ def _print_summary(record: VerificationRecord, invoked: bool = False) -> None:
     print(f"request_count={record.request_count}")
     print(f"adapter_invoked={record.adapter_invoked}")
     print(f"invoked={invoked}")
+    print(f"http_request_dispatched={record.http_request_dispatched}")
     print(f"response_received={record.response_received}")
     print(f"successful_inference={record.successful_inference}")
     print(f"diagnostic_reason={record.diagnostic_reason or 'none'}")

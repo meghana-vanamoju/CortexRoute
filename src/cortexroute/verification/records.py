@@ -42,6 +42,7 @@ class EvidenceClassification(StrEnum):
     MOCK_VERIFIED = "mock-verified"
     INFERENCE_VERIFIED = "inference-verified"
     NOT_EXECUTED = "not-executed"
+    FAILED_REAL_ATTEMPT = "failed-real-attempt"
     SIMULATED = "simulated"
     MEASURED = "measured"
     ESTIMATED = "estimated"
@@ -68,12 +69,37 @@ class ResourceSnapshot(BaseModel):
         return value
 
 
+class ResourceFailureMeasurements(BaseModel):
+    """Bounded sanitized resource measurements for a failed real attempt."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    initial_available_ram_mib: int | None = Field(default=None, ge=0)
+    triggering_available_ram_mib: int | None = Field(default=None, ge=0)
+    minimum_observed_available_ram_mib: int | None = Field(default=None, ge=0)
+    initial_swap_used_mib: int | None = Field(default=None, ge=0)
+    triggering_swap_used_mib: int | None = Field(default=None, ge=0)
+    maximum_swap_growth_mib: int | None = Field(default=None, ge=0)
+    configured_min_available_ram_mib: int = Field(ge=0)
+    configured_max_swap_growth_mib: int = Field(ge=0)
+    diagnostic_reason: str | None = None
+
+    @field_validator("diagnostic_reason")
+    @classmethod
+    def _validate_diagnostic_reason(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not re.fullmatch(r"^[a-z][a-z0-9_-]{0,63}$", value):
+            raise ValueError("diagnostic reason is invalid")
+        return value
+
+
 class VerificationRecord(BaseModel):
     """Sanitized verification metadata. No raw prompts, completions, or payloads."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, validate_assignment=True)
 
-    record_schema_version: str = "1.0"
+    record_schema_version: str = "1.1"
     verification_run_id: str
     timestamp_utc: datetime
     git_commit: str | None = None
@@ -95,6 +121,7 @@ class VerificationRecord(BaseModel):
     response_received: bool = False
     successful_inference: bool = False
     diagnostic_reason: str | None = None
+    resource_failure_measurements: ResourceFailureMeasurements | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
     finish_reason: FinishReason | None = None
     end_to_end_latency_ms: float | None = Field(default=None, ge=0.0)
