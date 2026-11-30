@@ -19,7 +19,7 @@ def test_default_simulation_policy_does_not_execute() -> None:
 
     assert policy.mode is VerificationMode.SIMULATION
     assert policy.executes is False
-    assert policy.dry_run is True
+    assert policy.dry_run is False
     assert policy.local_authorized is False
 
 

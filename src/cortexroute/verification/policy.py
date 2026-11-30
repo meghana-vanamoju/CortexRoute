@@ -30,6 +30,10 @@ HARD_MIN_AVAILABLE_RAM_BYTES = 1 * 1024**3
 HARD_MAX_SWAP_GROWTH_BYTES = 1 * 1024**3
 
 
+class VerificationLockError(PolicyRejectionError):
+    """Another local verification invocation holds the process lock."""
+
+
 class VerificationMode(StrEnum):
     SIMULATION = "simulation"
     DRY_RUN = "dry_run"
@@ -145,7 +149,7 @@ class VerificationPolicy:
             object.__setattr__(self, "dry_run", True)
         if self.mode is VerificationMode.SIMULATION:
             object.__setattr__(self, "local_authorized", False)
-            object.__setattr__(self, "dry_run", True)
+            object.__setattr__(self, "dry_run", False)
 
     @property
     def executes(self) -> bool:
@@ -203,6 +207,7 @@ class VerificationPolicy:
         model_key: str,
         *,
         resource_policy: ResourcePolicy | None = None,
+        expected_model_digest: str | None = None,
     ) -> VerificationPolicy:
         if resource_policy is None:
             resource_policy = (
@@ -217,4 +222,5 @@ class VerificationPolicy:
             resource_policy=resource_policy,
             local_authorized=True,
             dry_run=False,
+            expected_model_digest=expected_model_digest,
         )

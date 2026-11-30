@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
@@ -21,6 +22,17 @@ from cortexroute.domain import (
 from cortexroute.telemetry.records import _IDENTIFIER
 
 _EVIDENCE_LABEL = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+
+
+@dataclass(frozen=True, slots=True)
+class OllamaModelInspection:
+    """Sanitized Ollama metadata used for pre-execution verification."""
+
+    model_name: str
+    digest: str | None = None
+    context_length: int | None = None
+    loaded_models: tuple[str, ...] = ()
+    keep_alive: str | None = None
 
 
 class EvidenceClassification(StrEnum):

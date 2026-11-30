@@ -4,22 +4,28 @@ from cortexroute.verification.policy import (
     ALLOWED_LOCAL_MODELS,
     ALLOWED_LOCAL_PROVIDERS,
     ResourcePolicy,
+    VerificationLockError,
     VerificationMode,
     VerificationPolicy,
 )
 from cortexroute.verification.records import (
     EvidenceClassification,
+    OllamaModelInspection,
     ResourceSnapshot,
     VerificationRecord,
 )
+from cortexroute.verification.runner import VerificationRunner
 
 __all__ = [
     "ALLOWED_LOCAL_MODELS",
     "ALLOWED_LOCAL_PROVIDERS",
     "EvidenceClassification",
+    "OllamaModelInspection",
     "ResourcePolicy",
     "ResourceSnapshot",
+    "VerificationLockError",
     "VerificationMode",
     "VerificationPolicy",
     "VerificationRecord",
+    "VerificationRunner",
 ]

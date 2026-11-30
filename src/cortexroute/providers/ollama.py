@@ -36,6 +36,7 @@ from cortexroute.providers.http_utils import (
     parse_json_response,
 )
 from cortexroute.registry import load_model_registry
+from cortexroute.verification.records import OllamaModelInspection
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/"
 _CHAT_PATH = "api/chat"
@@ -154,6 +155,66 @@ class OllamaProvider:
         except ValidationError:
             self._invalid_response()
         raise AssertionError("unreachable")
+
+    async def inspect_model(self) -> OllamaModelInspection:
+        """Read installed-model metadata without performing inference."""
+
+        show_response = await self._managed.request(
+            "POST",
+            "api/show",
+            json_body={"model": self._model.provider_model_id},
+        )
+        if show_response.status_code >= 400:
+            raise error_from_response(show_response, evidence_source=EvidenceSource.MOCK_VERIFIED)
+        show_payload = parse_json_response(show_response)
+        if not isinstance(show_payload, dict):
+            self._invalid_response()
+
+        ps_response = await self._managed.request("GET", "api/ps")
+        loaded_models: list[str] = []
+        if ps_response.status_code < 400:
+            ps_payload = parse_json_response(ps_response)
+            if isinstance(ps_payload, dict) and isinstance(ps_payload.get("models"), list):
+                for item in ps_payload["models"]:
+                    if isinstance(item, dict):
+                        name = item.get("name")
+                        if isinstance(name, str) and name.strip():
+                            loaded_models.append(name.strip())
+
+        digest = show_payload.get("digest")
+        if not isinstance(digest, str) or not digest.strip():
+            digest = None
+        else:
+            digest = digest.strip()
+
+        context_length: int | None = None
+        model_info = show_payload.get("model_info")
+        if isinstance(model_info, dict):
+            for key, value in model_info.items():
+                if (
+                    key.endswith("context_length")
+                    and isinstance(value, int)
+                    and not isinstance(value, bool)
+                ):
+                    context_length = value
+                    break
+        if context_length is None:
+            details = show_payload.get("details")
+            if isinstance(details, dict):
+                value = details.get("context_length")
+                if isinstance(value, int) and not isinstance(value, bool):
+                    context_length = value
+
+        model_name = show_payload.get("model")
+        if not isinstance(model_name, str) or not model_name.strip():
+            model_name = self._model.provider_model_id
+
+        return OllamaModelInspection(
+            model_name=model_name.strip(),
+            digest=digest,
+            context_length=context_length,
+            loaded_models=tuple(loaded_models),
+        )
 
     async def aclose(self) -> None:
         """Close only an owned HTTPX client."""
