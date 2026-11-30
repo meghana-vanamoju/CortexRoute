@@ -2,7 +2,7 @@
 
 > **Document type:** Engineering implementation and validation record for Stage 3B Phase 1.
 >
-> **Status:** `[In Progress]`; Phase 1 implementation results are added after each accepted commit.
+> **Status:** `[Validated]`; Phase 1 implementation is complete, locally validated, committed, and pushed.
 >
 > **Scope boundary:** Phase 1 implements controlled verification infrastructure, invocation-scoped authorization, resource safeguards, mock-tested verification, and documentation. It does not execute real local or cloud inference, load models, configure credentials, or begin Phase 2.
 
@@ -13,7 +13,7 @@
 | Branch | `feature/model-registry-providers` | `feature/model-registry-providers` |
 | Stage 3A HEAD | `6b2dfefde268b95387130cbf09e7cf021575c652` | `6b2dfefde268b95387130cbf09e7cf021575c652` |
 | Original baseline | `c15d15162321587f484ca636c5d4b3accdbf5214` | `c15d15162321587f484ca636c5d4b3accdbf5214` |
-| Stage 3A tests | 354 passing, 91% coverage | Preserved baseline |
+| Stage 3A tests | 354 passing, 91% coverage | Preserved and extended |
 | Execution mode | `simulation` only | Unchanged |
 | Protected files | `.env.example` and five README Mermaid diagrams | Verified identical |
 
@@ -48,12 +48,12 @@ Provisional engineering safety limits:
 | `llama3.2:latest` | 2048 | 64 | 120s | 4 GiB | 512 MiB |
 | `qwen3:8b` | 2048 | 64 | 180s | 8 GiB | 512 MiB |
 
-These are not empirically established requirements. Concurrency is limited to one request per invocation.
+These are not empirically established requirements. Concurrency is limited to one request per invocation. Hard upper bounds are enforced in `ResourcePolicy`.
 
 ## Model lifecycle
 
 - Exact loopback destination is enforced by the existing adapter.
-- Model digest and loaded-model metadata are checked through an injectable inspector.
+- Model digest and loaded-model metadata are checked through `OllamaProvider.inspect_model`.
 - If unrelated models are already loaded, verification fails closed.
 - No model download or pull is performed.
 - `keep_alive` is documented as a retention control, not a guarantee.
@@ -65,10 +65,51 @@ These are not empirically established requirements. Concurrency is limited to on
 python -m cortexroute.verification.cli --help
 python -m cortexroute.verification.cli --mode simulation
 python -m cortexroute.verification.cli --mode dry-run --provider ollama --model ollama/llama3.2:latest
+python -m cortexroute.verification.cli --mode local --local-authorized --model ollama/llama3.2:latest
 ```
 
-Authorized local execution requires explicit `--local-authorized`. Dry-run and simulation do not execute inference.
+Authorized local execution requires explicit `--local-authorized`. Dry-run and simulation do not execute inference. Phase 1 authorized local execution remains fail-closed because adapter wiring is deferred to Phase 2.
 
-## Validation
+## Validation results
 
-Phase 1 validation results are recorded after implementation commits. Real inference, cloud access, model loading, credential configuration, and model downloads remain out of scope.
+| Check | Result |
+|---|---|
+| `uv lock --check` | Passed |
+| `UV_PYTHON_DOWNLOADS=never uv sync --locked --python /usr/bin/python3.13` | Passed |
+| `uv run --locked ruff format --check .` | Passed |
+| `uv run --locked ruff check .` | Passed |
+| `uv run --locked mypy src tests` | Passed |
+| `uv run --locked pytest --cov=cortexroute --cov-report=term-missing --cov-report=xml` | 389 passed; 88% total coverage |
+| `uv run --locked cortexroute --check` | Passed |
+| `uv run --locked python -m cortexroute --check` | Passed |
+| Verification CLI help and offline dry-run | Passed |
+| `uv pip check --python .venv/bin/python` | Passed |
+| `uv audit --locked --output-format json` | 0 vulnerabilities |
+| `uv build` | Passed |
+| `.env.example` comparison to baseline | Identical |
+| README Mermaid blocks versus baseline | 5/5 identical |
+
+Coverage of new modules: `verification/policy.py` 91%, `verification/cli.py` 86%, `verification/records.py` 83%, `verification/runner.py` 64%. The lower runner coverage reflects fail-closed branches that are not activated in offline Phase 1 tests.
+
+## Pushed Phase 1 commits
+
+| Commit | Description |
+|---|---|
+| `f4bb789` | `docs: add stage 3b authorization and verification design` |
+| `a1fe18e` | `feat: add invocation-scoped verification policy` |
+| `d466040` | `feat: add controlled provider verification harness` |
+| `b57af50` | `feat: enforce local verification resource safeguards and CLI` |
+
+The final commit hash for this validation record is the commit that adds this file update.
+
+## Phase 2 prerequisites
+
+- Explicit approval for the first local Ollama inference request.
+- Confirm authorization flags and allowlists.
+- Run read-only digest and version checks.
+- Preflight memory and swap.
+- Execute one Llama smoke request at a time.
+- Record sanitized results.
+- Qwen verification only after successful Llama verification.
+
+No real inference, cloud access, model loading, credential configuration, or model download occurred in Phase 1.
