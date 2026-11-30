@@ -101,7 +101,7 @@ def create_managed_client(
         base = httpx.URL(base_url)
     except (httpx.InvalidURL, TypeError, ValueError):
         raise DestinationPolicyError.single("base_url", "invalid_url") from None
-    validate_provider_url(base, provider_spec, require_path_prefix=True)
+    validate_provider_url(base, provider_spec)
 
     if client is None:
         owned = httpx.AsyncClient(

@@ -14,11 +14,13 @@ from cortexroute.providers.http_utils import (
     failure_code_for_status,
     validate_provider_url,
 )
+from cortexroute.providers.ollama import OllamaProvider
 from cortexroute.providers.simulation import SimulationFailure, SimulationProvider
 
 __all__ = [
     "AdapterHealth",
     "ManagedHttpClient",
+    "OllamaProvider",
     "ProviderAdapter",
     "ProviderInvocationError",
     "SimulationFailure",

@@ -1,0 +1,224 @@
+"""Ollama non-streaming chat adapter.
+
+The documented endpoint is ``POST /api/chat`` with ``stream: false``. This
+adapter performs no model pull, download, inference, GPU assumption, or live
+verification in Stage 3A; tests inject an HTTPX ``MockTransport`` client.
+"""
+
+from __future__ import annotations
+
+import time
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import httpx
+from pydantic import ValidationError
+
+from cortexroute.domain import (
+    EvidenceSource,
+    ExecutionRequest,
+    FailureCode,
+    FinishReason,
+    ModelCapabilities,
+    ModelSpec,
+    NormalizedResponse,
+    ProviderIdentity,
+    ProviderName,
+    ProviderSpec,
+    ProviderTiming,
+    TokenUsage,
+)
+from cortexroute.providers.base import AdapterHealth
+from cortexroute.providers.errors import ProviderInvocationError, build_error
+from cortexroute.providers.http_utils import (
+    create_managed_client,
+    error_from_response,
+    parse_json_response,
+)
+from cortexroute.registry import load_model_registry
+
+DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/"
+_CHAT_PATH = "api/chat"
+_DONE_REASONS = {
+    "stop": FinishReason.STOP,
+    "length": FinishReason.LENGTH,
+}
+
+
+class OllamaProvider:
+    """Provider-neutral adapter over Ollama's documented chat endpoint."""
+
+    def __init__(
+        self,
+        model: ModelSpec,
+        base_url: str | None = None,
+        timeout_seconds: float = 30.0,
+        *,
+        client: httpx.AsyncClient | None = None,
+        provider_spec: ProviderSpec | None = None,
+    ) -> None:
+        if model.provider is not ProviderName.OLLAMA:
+            raise ProviderInvocationError(
+                build_error(
+                    FailureCode.INVALID_REQUEST, evidence_source=EvidenceSource.MOCK_VERIFIED
+                )
+            )
+        self._model = model
+        self._spec = provider_spec or load_model_registry().get_provider(ProviderName.OLLAMA)
+        self._managed = create_managed_client(
+            self._spec,
+            base_url or DEFAULT_OLLAMA_BASE_URL,
+            timeout_seconds,
+            client=client,
+        )
+
+    @property
+    def provider_name(self) -> str:
+        return ProviderName.OLLAMA.value
+
+    def health(self) -> AdapterHealth:
+        return AdapterHealth(
+            configured=True,
+            invocation_allowed=False,
+            evidence_source=EvidenceSource.LOCALLY_OBSERVED,
+        )
+
+    def capabilities(self) -> ModelCapabilities:
+        return self._model.capabilities
+
+    async def execute(self, request: ExecutionRequest, model: ModelSpec) -> NormalizedResponse:
+        """Send one non-streaming chat request and normalize its response."""
+
+        if model.provider is not ProviderName.OLLAMA:
+            raise ProviderInvocationError(build_error(FailureCode.INVALID_REQUEST))
+        started = time.perf_counter_ns()
+        body = {
+            "model": model.provider_model_id,
+            "messages": [
+                {"role": message.role.value, "content": message.content}
+                for message in request.messages
+            ],
+            "stream": False,
+            "options": {
+                "temperature": request.temperature,
+                "num_predict": request.max_output_tokens,
+            },
+        }
+        response = await self._managed.request("POST", _CHAT_PATH, json_body=body)
+        if response.status_code >= 400:
+            raise error_from_response(response, evidence_source=EvidenceSource.MOCK_VERIFIED)
+        payload = parse_json_response(response)
+        if not isinstance(payload, dict):
+            self._invalid_response()
+
+        text = self._extract_text(payload.get("message"))
+        served_model = self._optional_string(payload.get("model"))
+        if served_model is not None and served_model != model.provider_model_id:
+            raise ProviderInvocationError(
+                build_error(
+                    FailureCode.SERVED_MODEL_MISMATCH, evidence_source=EvidenceSource.MOCK_VERIFIED
+                )
+            )
+
+        software_duration_ms = (time.perf_counter_ns() - started) / 1_000_000
+        timing = ProviderTiming(
+            software_duration_ms=software_duration_ms,
+            provider_reported_total_ms=_duration_ms(payload.get("total_duration")),
+            provider_reported_load_ms=_duration_ms(payload.get("load_duration")),
+            provider_reported_eval_ms=_duration_ms(payload.get("eval_duration")),
+            synthetic_provider_latency_ms=None,
+        )
+        usage = TokenUsage(
+            input_tokens=_optional_count(payload.get("prompt_eval_count")),
+            output_tokens=_optional_count(payload.get("eval_count")),
+            cached_tokens=None,
+            total_tokens=_total_tokens(payload.get("prompt_eval_count"), payload.get("eval_count")),
+        )
+        identity = ProviderIdentity(
+            provider=ProviderName.OLLAMA,
+            requested_model_id=model.provider_model_id,
+            served_model_id=served_model,
+            resolved_model_revision=None,
+            provider_request_id=None,
+        )
+        try:
+            return NormalizedResponse(
+                text=text,
+                identity=identity,
+                usage=usage,
+                finish_reason=_done_reasons(payload.get("done"), payload.get("done_reason")),
+                timing=timing,
+                evidence_source=EvidenceSource.MOCK_VERIFIED,
+                synthetic_cost=None,
+            )
+        except ValidationError:
+            self._invalid_response()
+        raise AssertionError("unreachable")
+
+    async def aclose(self) -> None:
+        """Close only an owned HTTPX client."""
+
+        await self._managed.aclose()
+
+    @staticmethod
+    def _extract_text(message: Any) -> str:
+        if not isinstance(message, dict):
+            raise ProviderInvocationError(
+                build_error(
+                    FailureCode.INVALID_RESPONSE, evidence_source=EvidenceSource.MOCK_VERIFIED
+                )
+            )
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderInvocationError(
+                build_error(
+                    FailureCode.INVALID_RESPONSE, evidence_source=EvidenceSource.MOCK_VERIFIED
+                )
+            )
+        return content
+
+    @staticmethod
+    def _optional_string(value: Any) -> str | None:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        return value
+
+    @staticmethod
+    def _invalid_response() -> None:
+        raise ProviderInvocationError(
+            build_error(FailureCode.INVALID_RESPONSE, evidence_source=EvidenceSource.MOCK_VERIFIED)
+        )
+
+
+def _duration_ms(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, str, Decimal)):
+        return None
+    try:
+        nanoseconds = Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not nanoseconds.is_finite() or nanoseconds < 0:
+        return None
+    return float(nanoseconds / Decimal(1_000_000))
+
+
+def _optional_count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _total_tokens(input_tokens: Any, output_tokens: Any) -> int | None:
+    input_count = _optional_count(input_tokens)
+    output_count = _optional_count(output_tokens)
+    if input_count is None and output_count is None:
+        return None
+    return (input_count or 0) + (output_count or 0)
+
+
+def _done_reasons(done: Any, reason: Any) -> FinishReason:
+    if done is not True:
+        return FinishReason.UNKNOWN
+    if isinstance(reason, str):
+        return _DONE_REASONS.get(reason.lower(), FinishReason.UNKNOWN)
+    return FinishReason.UNKNOWN

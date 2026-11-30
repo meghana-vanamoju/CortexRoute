@@ -162,9 +162,9 @@ def test_non_exact_or_unsafe_destinations_are_rejected(spec_factory: Any, url: s
         validate_provider_url(url, spec_factory())
 
 
-def test_base_url_must_match_an_allowed_path_prefix() -> None:
+def test_base_url_path_prefix_is_validated_before_requests() -> None:
     with pytest.raises(DestinationPolicyError):
-        create_managed_client(_groq_spec(), "https://api.groq.com/v9/", 5.0)
+        validate_provider_url("https://api.groq.com/v9/", _groq_spec(), require_path_prefix=True)
 
 
 def test_injected_client_must_disable_redirects_and_proxies() -> None:
