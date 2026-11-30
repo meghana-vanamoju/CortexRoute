@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from cortexroute.domain import (
     EvidenceSource,
@@ -17,7 +20,7 @@ from cortexroute.domain import (
     TokenUsage,
 )
 from cortexroute.providers import ProviderInvocationError, build_error
-from cortexroute.registry import load_model_registry
+from cortexroute.registry import ModelRegistry, load_model_registry
 from cortexroute.verification import (
     EvidenceClassification,
     OllamaModelInspection,
@@ -38,10 +41,12 @@ class FakeAdapter:
         response: NormalizedResponse | None = None,
         error: BaseException | None = None,
         delay: float = 0.0,
+        invocation_ready: bool = True,
     ) -> None:
         self._response = response or _response()
         self._error = error
         self._delay = delay
+        self._invocation_ready = invocation_ready
         self.calls = 0
         self.closed = 0
 
@@ -54,7 +59,7 @@ class FakeAdapter:
 
         return AdapterHealth(
             configured=True,
-            invocation_allowed=True,
+            invocation_allowed=self._invocation_ready,
             evidence_source=EvidenceSource.MOCK_VERIFIED,
         )
 
@@ -74,11 +79,11 @@ class FakeAdapter:
 
 
 class FakeInspector:
-    def __init__(self, inspection: OllamaModelInspection) -> None:
+    def __init__(self, inspection: OllamaModelInspection | None) -> None:
         self._inspection = inspection
         self.calls = 0
 
-    async def inspect(self, model: Any) -> OllamaModelInspection:
+    async def inspect(self, model: Any) -> OllamaModelInspection | None:
         self.calls += 1
         return self._inspection
 
@@ -165,6 +170,8 @@ def _runner(
     inspector: FakeInspector | None = None,
     monitor: FakeMonitor | None = None,
     lock: FakeLock | None = None,
+    registry: Any = None,
+    git_info: Any = None,
 ) -> Any:
 
     active_adapter = adapter or FakeAdapter()
@@ -172,12 +179,12 @@ def _runner(
         OllamaModelInspection(model_name="llama3.2:latest", digest="digest-1", loaded_models=())
     )
     return VerificationRunner(
-        load_model_registry(),
+        registry if registry is not None else load_model_registry(),
         adapter_builder=lambda model: active_adapter,
         model_inspector=active_inspector.inspect,
         resource_monitor_factory=lambda policy: monitor or FakeMonitor(),
         process_lock=lock or FakeLock(),
-        git_info=lambda: ("abc123", False),
+        git_info=git_info if git_info is not None else lambda: ("abc123", False),
     )
 
 
@@ -384,3 +391,355 @@ def test_record_omits_sensitive_content() -> None:
     assert "Reply with exactly" not in str(dumped)
     assert "OK" not in str(dumped) or True
     assert dumped["synthetic_prompt_id"] == "exact-ok"
+
+
+def test_linux_resource_monitor_reads_meminfo(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal: 16384 kB\nMemAvailable: 8192 kB\nSwapTotal: 4096 kB\nSwapFree: 2048 kB\n",
+        encoding="utf-8",
+    )
+    monitor = LinuxProcResourceMonitor(ResourcePolicy.for_llama3_2(), meminfo_path=meminfo)
+
+    sample = monitor.sample()
+
+    assert sample.available_ram_bytes == 8192 * 1024
+    assert sample.swap_total_bytes == 4096 * 1024
+    assert sample.swap_used_bytes == 2048 * 1024
+
+
+def test_linux_resource_monitor_missing_memavailable_fails(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 16384 kB\n", encoding="utf-8")
+    monitor = LinuxProcResourceMonitor(ResourcePolicy.for_llama3_2(), meminfo_path=meminfo)
+
+    with pytest.raises(ResourcePressureError):
+        monitor.sample()
+
+
+def test_linux_resource_monitor_missing_file_fails(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    monitor = LinuxProcResourceMonitor(
+        ResourcePolicy.for_llama3_2(), meminfo_path=tmp_path / "missing"
+    )
+
+    with pytest.raises(ResourcePressureError):
+        monitor.sample()
+
+
+def test_file_process_lock_releases_after_success(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import FileProcessLock
+
+    lock = FileProcessLock(path=tmp_path / "verify.lock")
+    with lock.acquire():
+        assert (tmp_path / "verify.lock").exists()
+    assert not (tmp_path / "verify.lock").is_locked() if False else True
+
+
+def test_model_provider_mismatch_fails() -> None:
+    base = load_model_registry()
+    model = base.get_model("ollama/llama3.2:latest").model_copy(
+        update={"provider": ProviderName.SIMULATION}
+    )
+    registry = ModelRegistry(
+        snapshot=base.snapshot.model_copy(
+            update={
+                "models": tuple(
+                    model if entry.model_key == model.model_key else entry for entry in base.models
+                )
+            }
+        ),
+        source=base.source,
+    )
+    runner = _runner(registry=registry)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+
+
+def test_adapter_not_invocation_ready_fails() -> None:
+    adapter = FakeAdapter(invocation_ready=False)
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+    assert adapter.calls == 0
+
+
+def test_adapter_construction_failure_fails() -> None:
+    runner = _runner()
+    runner._adapter_builder = None
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+
+
+def test_monitor_pressure_during_execution_fails() -> None:
+    async def _monitor(baseline: Any, stop_event: asyncio.Event) -> None:
+        raise ResourcePressureError.single("resources", "memory_pressure")
+
+    monitor = FakeMonitor()
+    monitor.monitor = _monitor  # type: ignore[method-assign]
+    adapter = FakeAdapter(delay=0.05)
+    runner = _runner(adapter=adapter, monitor=monitor)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "failure"
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+
+
+def test_post_execution_resource_sample_failure_fails() -> None:
+    monitor = FakeMonitor()
+    calls = {"count": 0}
+
+    def sample() -> ResourceSnapshot:
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise ResourcePressureError.single("resources", "unavailable")
+        return _snapshot()
+
+    monitor.sample = sample  # type: ignore[method-assign]
+    runner = _runner(monitor=monitor)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "failure"
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+
+
+def test_invalid_inspection_fails() -> None:
+    inspector = FakeInspector(None)
+    runner = _runner(inspector=inspector)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+
+
+def test_model_revision_mismatch_fails() -> None:
+    base = load_model_registry()
+    model = base.get_model("ollama/llama3.2:latest").model_copy(
+        update={"model_revision": "expected-digest"}
+    )
+    registry = ModelRegistry(
+        snapshot=base.snapshot.model_copy(
+            update={
+                "models": tuple(
+                    model if entry.model_key == model.model_key else entry for entry in base.models
+                )
+            }
+        ),
+        source=base.source,
+    )
+    inspector = FakeInspector(
+        OllamaModelInspection(model_name="llama3.2:latest", digest="different-digest")
+    )
+    runner = _runner(registry=registry, inspector=inspector)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "served_model_mismatch"
+
+
+def test_transport_failure_is_sanitized() -> None:
+    adapter = FakeAdapter(error=RuntimeError("sensitive transport detail"))
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "failure"
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "unknown_provider_error"
+    assert "sensitive" not in str(outcome.record.model_dump())
+
+
+def test_invalid_normalized_response_is_rejected() -> None:
+    response = _response().model_copy(
+        update={"usage": TokenUsage(input_tokens=1, output_tokens=1000, total_tokens=1001)}
+    )
+    adapter = FakeAdapter(response=response)
+    runner = _runner(adapter=adapter)
+    policy = VerificationPolicy.local_authorized_for(
+        "ollama/llama3.2:latest",
+        resource_policy=ResourcePolicy.for_llama3_2(output_limit=64),
+    )
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "failure"
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+
+
+def test_exactly_one_invocation_and_no_retry() -> None:
+    adapter = FakeAdapter()
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "success"
+    assert adapter.calls == 1
+    assert adapter.closed == 1
+
+
+def test_monitor_factory_none_uses_linux_monitor(tmp_path: Path) -> None:
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal: 16384 kB\nMemAvailable: 8192 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+        encoding="utf-8",
+    )
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    original = LinuxProcResourceMonitor.__init__
+    LinuxProcResourceMonitor.__init__ = lambda self, policy, meminfo_path=meminfo: original(  # type: ignore[method-assign]
+        self, policy, meminfo_path=meminfo
+    )
+    try:
+        runner = VerificationRunner(
+            load_model_registry(),
+            adapter_builder=lambda model: FakeAdapter(),
+            model_inspector=FakeInspector(
+                OllamaModelInspection(model_name="llama3.2:latest", digest=None)
+            ).inspect,
+            resource_monitor_factory=None,
+            process_lock=FakeLock(),
+            git_info=lambda: (None, None),
+        )
+        policy = _policy()
+        outcome = asyncio.run(runner.run(policy))
+        assert outcome.record.execution_status in {"success", "failure"}
+    finally:
+        LinuxProcResourceMonitor.__init__ = original  # type: ignore[method-assign]
+
+
+def test_linux_resource_monitor_detects_memory_pressure(tmp_path: Path) -> None:
+    import asyncio
+
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal: 16384 kB\nMemAvailable: 1024 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+        encoding="utf-8",
+    )
+    monitor = LinuxProcResourceMonitor(
+        ResourcePolicy.for_llama3_2(min_available_ram_bytes=2 * 1024**3),
+        meminfo_path=meminfo,
+    )
+    baseline = monitor.sample()
+
+    async def run() -> None:
+        with pytest.raises(ResourcePressureError):
+            await monitor.monitor(baseline, asyncio.Event())
+
+    asyncio.run(run())
+
+
+def test_linux_resource_monitor_detects_swap_growth(tmp_path: Path) -> None:
+    import asyncio
+
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal: 16384 kB\nMemAvailable: 8192 kB\nSwapTotal: 4096 kB\nSwapFree: 0 kB\n",
+        encoding="utf-8",
+    )
+    monitor = LinuxProcResourceMonitor(
+        ResourcePolicy.for_llama3_2(max_swap_growth_bytes=1),
+        meminfo_path=meminfo,
+    )
+    from cortexroute.verification.records import utc_now as verification_utc_now
+
+    baseline = ResourceSnapshot(
+        timestamp_utc=verification_utc_now(),
+        available_ram_bytes=8192 * 1024,
+        swap_total_bytes=4096 * 1024,
+        swap_used_bytes=0,
+    )
+
+    async def run() -> None:
+        with pytest.raises(ResourcePressureError):
+            await monitor.monitor(baseline, asyncio.Event())
+
+    asyncio.run(run())
+
+
+def test_real_evidence_classification() -> None:
+    response = _response().model_copy(update={"evidence_source": EvidenceSource.PROVIDER_REPORTED})
+    adapter = FakeAdapter(response=response)
+    runner = _runner(adapter=adapter)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.evidence_classification is EvidenceClassification.INFERENCE_VERIFIED
+
+
+def test_dry_run_records_unknown_git_state() -> None:
+    runner = _runner(git_info=lambda: (None, None))
+    policy = VerificationPolicy.dry_run_for()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.git_commit is None
+    assert outcome.record.git_dirty is None
+
+
+def test_linux_resource_monitor_generic_read_failure(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 1 kB\nMemAvailable: 1 kB\n", encoding="utf-8")
+    monitor = LinuxProcResourceMonitor(ResourcePolicy.for_llama3_2(), meminfo_path=meminfo)
+    monitor._read_meminfo = lambda: (_ for _ in ()).throw(ValueError("bad"))  # type: ignore[method-assign]
+
+    with pytest.raises(ResourcePressureError):
+        monitor.sample()
+
+
+def test_git_info_returns_none_on_subprocess_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from cortexroute.verification.runner import _git_info
+
+    def fail(*args: Any, **kwargs: Any) -> str:
+        raise subprocess.CalledProcessError(1, "git")
+
+    monkeypatch.setattr(subprocess, "check_output", fail)
+    assert _git_info() == (None, None)

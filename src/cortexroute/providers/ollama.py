@@ -100,9 +100,11 @@ class OllamaProvider:
                 for message in request.messages
             ],
             "stream": False,
+            "keep_alive": 0,
             "options": {
                 "temperature": request.temperature,
                 "num_predict": request.max_output_tokens,
+                "num_ctx": request.context_limit if request.context_limit is not None else 2048,
             },
         }
         response = await self._managed.request("POST", _CHAT_PATH, json_body=body)

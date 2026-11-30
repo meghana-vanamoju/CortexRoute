@@ -172,12 +172,6 @@ class VerificationRunner:
             policy.validate()
         except PolicyRejectionError as exc:
             return self._failure(policy, exc, invoked=False, samples=())
-        if policy.provider in {
-            ProviderName.GROQ,
-            ProviderName.GEMINI,
-            ProviderName.OPENROUTER,
-        }:
-            raise PolicyRejectionError.single("provider", "cloud_blocked_phase_1")
 
         if not policy.executes:
             return self._not_executed(policy)
@@ -272,6 +266,7 @@ class VerificationRunner:
                 ),
                 temperature=0.0,
                 max_output_tokens=policy.resource_policy.output_limit,
+                context_limit=policy.resource_policy.context_limit,
                 evidence_source=EvidenceSource.UNVERIFIED,
             )
 
@@ -356,7 +351,9 @@ class VerificationRunner:
             reported_served_model_id=response.identity.served_model_id
             if response is not None
             else None,
-            model_digest=inspection.digest if "inspection" in locals() else None,
+            model_digest=inspection.digest
+            if "inspection" in locals() and isinstance(inspection, OllamaModelInspection)
+            else None,
             model_revision=model.model_revision if "model" in locals() else None,
             execution_authorization="local_authorized" if policy.executes else "dry_run",
             synthetic_prompt_id=policy.synthetic_prompt_id,

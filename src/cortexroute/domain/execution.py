@@ -119,6 +119,7 @@ class ExecutionRequest(_StrictFrozenModel):
     messages: tuple[ConversationMessage, ...]
     temperature: float = 0.0
     max_output_tokens: int = Field(default=512, ge=1, le=32_768)
+    context_limit: int | None = Field(default=2048, ge=1, le=131072)
     evidence_source: EvidenceSource = EvidenceSource.SIMULATED
 
     @field_validator("request_id")

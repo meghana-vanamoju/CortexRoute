@@ -86,7 +86,8 @@ def test_non_streaming_chat_request_is_documented_and_exact() -> None:
         body = json.loads(request.content)
         assert body["model"] == "llama3.2:latest"
         assert body["stream"] is False
-        assert body["options"] == {"temperature": 0.2, "num_predict": 64}
+        assert body["options"] == {"temperature": 0.2, "num_predict": 64, "num_ctx": 2048}
+        assert body["keep_alive"] == 0
         assert body["messages"] == [
             {"role": "system", "content": "Synthetic system instruction."},
             {"role": "user", "content": PROMPT_MARKER},
