@@ -113,3 +113,20 @@ The final commit hash for this validation record is the commit that adds this fi
 - Qwen verification only after successful Llama verification.
 
 No real inference, cloud access, model loading, credential configuration, or model download occurred in Phase 1.
+## Phase 2A corrections
+
+The first authorized Llama attempt failed before inference with `policy_rejection`.
+
+Root cause: the verification CLI constructed `VerificationRunner` without `adapter_builder` or `model_inspector`.
+
+Corrections implemented:
+
+- The CLI now wires the real `OllamaProvider` and its `inspect_model` method only when `policy.executes` is true.
+- Simulation and dry-run do not construct provider dependencies.
+- CLI `invoked` output now uses the runner's explicit `outcome.invoked` flag.
+- The record now includes adapter invocation, HTTP dispatch, response receipt, successful inference, and diagnostic reason fields.
+- Failed real attempts are classified as `not-executed`, not `mock-verified`.
+- Diagnostic reason codes identify the rejection stage without exposing sensitive details.
+- Ollama requests now include `keep_alive: 0` and `options.num_ctx` from the configured context limit.
+
+The production CLI wiring path is now covered by an HTTPX `MockTransport` integration test that verifies one `/api/chat` request and the required payload.
