@@ -137,6 +137,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                 provider_spec=provider_spec,
                 client=client,
             )
+
             def adapter_builder(selected_model: Any) -> Any:
                 return provider
 
