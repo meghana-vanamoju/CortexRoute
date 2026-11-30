@@ -7,6 +7,7 @@ verification in Stage 3A; tests inject an HTTPX ``MockTransport`` client.
 
 from __future__ import annotations
 
+import re
 import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -57,14 +58,14 @@ class OllamaProvider:
         *,
         client: httpx.AsyncClient | None = None,
         provider_spec: ProviderSpec | None = None,
+        evidence_source: EvidenceSource = EvidenceSource.MOCK_VERIFIED,
     ) -> None:
         if model.provider is not ProviderName.OLLAMA:
             raise ProviderInvocationError(
-                build_error(
-                    FailureCode.INVALID_REQUEST, evidence_source=EvidenceSource.MOCK_VERIFIED
-                )
+                build_error(FailureCode.INVALID_REQUEST, evidence_source=evidence_source)
             )
         self._model = model
+        self._evidence_source = evidence_source
         self._spec = provider_spec or load_model_registry().get_provider(ProviderName.OLLAMA)
         self._managed = create_managed_client(
             self._spec,
@@ -151,7 +152,7 @@ class OllamaProvider:
                 usage=usage,
                 finish_reason=_done_reasons(payload.get("done"), payload.get("done_reason")),
                 timing=timing,
-                evidence_source=EvidenceSource.MOCK_VERIFIED,
+                evidence_source=self._evidence_source,
                 synthetic_cost=None,
             )
         except ValidationError:
@@ -183,11 +184,35 @@ class OllamaProvider:
                         if isinstance(name, str) and name.strip():
                             loaded_models.append(name.strip())
 
-        digest = show_payload.get("digest")
-        if not isinstance(digest, str) or not digest.strip():
-            digest = None
-        else:
-            digest = digest.strip()
+        tags_response = await self._managed.request("GET", "api/tags")
+        digest: str | None = None
+        if tags_response.status_code < 400:
+            tags_payload = parse_json_response(tags_response)
+            if isinstance(tags_payload, dict) and isinstance(tags_payload.get("models"), list):
+                matching = [
+                    item
+                    for item in tags_payload["models"]
+                    if isinstance(item, dict) and item.get("name") == self._model.provider_model_id
+                ]
+                if len(matching) == 1:
+                    candidate = matching[0].get("digest")
+                    if isinstance(candidate, str) and candidate.strip():
+                        candidate = candidate.strip()
+                        if not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$", candidate):
+                            raise ProviderInvocationError(
+                                build_error(
+                                    FailureCode.INVALID_RESPONSE,
+                                    evidence_source=self._evidence_source,
+                                )
+                            )
+                        digest = candidate
+                elif len(matching) > 1:
+                    raise ProviderInvocationError(
+                        build_error(
+                            FailureCode.INVALID_RESPONSE,
+                            evidence_source=self._evidence_source,
+                        )
+                    )
 
         context_length: int | None = None
         model_info = show_payload.get("model_info")

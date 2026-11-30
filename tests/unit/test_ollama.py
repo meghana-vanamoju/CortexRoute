@@ -252,6 +252,16 @@ def test_inspect_model_reads_digest_and_loaded_models() -> None:
                 200,
                 json={"models": [{"name": "llama3.2:latest"}, {"name": "qwen3:8b"}]},
             )
+        if request.url.path == "/api/tags":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {"name": "llama3.2:latest", "digest": "digest-123"},
+                        {"name": "qwen3:8b", "digest": "digest-456"},
+                    ]
+                },
+            )
         return httpx.Response(404)
 
     harness = _harness(handler)

@@ -421,7 +421,11 @@ class VerificationRunner:
         elapsed_ms = (self._clock() - started) * 1000.0
         git_commit, git_dirty = self._git_info()
         if response is not None and error is None:
-            classification = self._classify(policy, response, invoked)
+            if adapter is None:
+                raise PolicyRejectionError.single("adapter", "not_available")
+            classification = self._classify(
+                policy, response, invoked, adapter.health().evidence_source
+            )
         elif policy.mode is VerificationMode.LOCAL:
             classification = (
                 EvidenceClassification.FAILED_REAL_ATTEMPT
@@ -463,7 +467,9 @@ class VerificationRunner:
             provider_timing=response.timing if response is not None else None,
             resource_snapshots=tuple(samples),
             cost=response.synthetic_cost if response is not None else None,
-            cost_evidence_source=response.evidence_source if response is not None else None,
+            cost_evidence_source=response.evidence_source
+            if response is not None and response.synthetic_cost is not None
+            else None,
             failure_code=error.code if error is not None else None,
             evidence_classification=classification,
         )
@@ -476,7 +482,11 @@ class VerificationRunner:
             model = self._registry.get_model(policy.model_key)
         except Exception:  # noqa: BLE001
             model = None
-        classification = EvidenceClassification.SIMULATED
+        classification = (
+            EvidenceClassification.SIMULATED
+            if policy.mode is VerificationMode.SIMULATION
+            else EvidenceClassification.NOT_EXECUTED
+        )
         record = VerificationRecord(
             verification_run_id=f"verify-{uuid.uuid4().hex}",
             timestamp_utc=utc_now(),
@@ -762,14 +772,24 @@ class VerificationRunner:
         policy: VerificationPolicy,
         response: NormalizedResponse | None,
         invoked: bool,
+        adapter_health_evidence: EvidenceSource | None = None,
     ) -> EvidenceClassification:
         if not invoked or response is None or policy.dry_run:
             return EvidenceClassification.SIMULATED
         if response.evidence_source is EvidenceSource.SIMULATED:
             return EvidenceClassification.SIMULATED
         if response.evidence_source is EvidenceSource.MOCK_VERIFIED:
-            return EvidenceClassification.MOCK_VERIFIED
-        return EvidenceClassification.INFERENCE_VERIFIED
+            if (
+                adapter_health_evidence is EvidenceSource.MOCK_VERIFIED
+                or adapter_health_evidence is None
+            ):
+                return EvidenceClassification.MOCK_VERIFIED
+            return EvidenceClassification.INFERENCE_VERIFIED
+        if response.evidence_source is EvidenceSource.PROVIDER_REPORTED and policy.executes:
+            return EvidenceClassification.INFERENCE_VERIFIED
+        if response.evidence_source is EvidenceSource.PROVIDER_REPORTED:
+            return EvidenceClassification.PROVIDER_REPORTED
+        return EvidenceClassification.MOCK_VERIFIED
 
 
 def _git_info() -> tuple[str | None, bool | None]:

@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from cortexroute.domain import ProviderName
+from cortexroute.domain import EvidenceSource, ProviderName
 from cortexroute.providers.ollama import OllamaProvider
 from cortexroute.registry import load_model_registry
 from cortexroute.verification import (
@@ -137,6 +137,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                 timeout_seconds=policy.resource_policy.timeout_seconds,
                 provider_spec=provider_spec,
                 client=client,
+                evidence_source=EvidenceSource.PROVIDER_REPORTED,
             )
 
             def adapter_builder(selected_model: Any) -> Any:
