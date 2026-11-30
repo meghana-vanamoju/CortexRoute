@@ -41,11 +41,13 @@ class FakeAdapter:
         response: NormalizedResponse | None = None,
         error: BaseException | None = None,
         delay: float = 0.0,
+        configured: bool = True,
         invocation_ready: bool = True,
     ) -> None:
         self._response = response or _response()
         self._error = error
         self._delay = delay
+        self._configured = configured
         self._invocation_ready = invocation_ready
         self.calls = 0
         self.closed = 0
@@ -58,7 +60,7 @@ class FakeAdapter:
         from cortexroute.providers.base import AdapterHealth
 
         return AdapterHealth(
-            configured=True,
+            configured=self._configured,
             invocation_allowed=self._invocation_ready,
             evidence_source=EvidenceSource.MOCK_VERIFIED,
         )
@@ -466,8 +468,8 @@ def test_model_provider_mismatch_fails() -> None:
     assert outcome.record.failure_code.value == "policy_rejection"
 
 
-def test_adapter_not_invocation_ready_fails() -> None:
-    adapter = FakeAdapter(invocation_ready=False)
+def test_adapter_not_configured_fails() -> None:
+    adapter = FakeAdapter(configured=False)
     runner = _runner(adapter=adapter)
     policy = _policy()
 
