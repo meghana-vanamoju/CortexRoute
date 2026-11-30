@@ -126,6 +126,7 @@ def test_authorized_local_uses_production_wiring_and_one_request() -> None:
     assert body["messages"][0]["content"] == "Reply with exactly: OK"
     assert "adapter_invoked=True" in text
     assert "invoked=True" in text
+    assert "http_request_dispatched=True" in text
     assert "response_received=True" in text
     assert "successful_inference=True" in text
     assert "diagnostic_reason=none" in text

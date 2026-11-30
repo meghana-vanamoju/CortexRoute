@@ -760,3 +760,56 @@ def test_git_info_returns_none_on_subprocess_failure(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(subprocess, "check_output", fail)
     assert _git_info() == (None, None)
+
+
+def test_resource_pressure_during_execution_preserves_diagnostic() -> None:
+    monitor = FakeMonitor(monitor_error=ResourcePressureError.single("resources", "swap_growth"))
+    adapter = FakeAdapter(delay=0.05)
+    runner = _runner(adapter=adapter, monitor=monitor)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "failure"
+    assert outcome.record.failure_code is not None
+    assert outcome.record.failure_code.value == "policy_rejection"
+    assert outcome.record.diagnostic_reason == "excessive_swap_growth"
+    assert outcome.record.evidence_classification is EvidenceClassification.FAILED_REAL_ATTEMPT
+    assert outcome.record.adapter_invoked is True
+    assert outcome.record.response_received is False
+    assert outcome.record.resource_failure_measurements is not None
+    assert outcome.record.resource_failure_measurements.diagnostic_reason == "excessive_swap_growth"
+
+
+def test_resource_pressure_measurements_are_sanitized() -> None:
+    monitor = FakeMonitor(
+        monitor_error=ResourcePressureError.single("resources", "memory_pressure")
+    )
+    monitor.minimum_available_ram_bytes = 1024  # type: ignore[attr-defined]
+    monitor.maximum_swap_growth_bytes = 2048  # type: ignore[attr-defined]
+    monitor.last_sample = _snapshot()  # type: ignore[attr-defined]
+    adapter = FakeAdapter(delay=0.05)
+    runner = _runner(adapter=adapter, monitor=monitor)
+    policy = _policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    measurements = outcome.record.resource_failure_measurements
+    assert measurements is not None
+    assert measurements.configured_min_available_ram_mib == 4096
+    assert measurements.configured_max_swap_growth_mib == 512
+    assert measurements.diagnostic_reason == "insufficient_available_memory"
+
+
+def test_unauthorized_real_attempt_is_not_executed() -> None:
+    policy = VerificationPolicy.local_authorized_for("ollama/llama3.2:latest")
+    object.__setattr__(policy, "local_authorized", False)
+    runner = _runner()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert outcome.record.execution_status == "failure"
+    assert outcome.record.diagnostic_reason == "authorization_required"
+    assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
