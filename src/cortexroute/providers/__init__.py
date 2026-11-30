@@ -7,6 +7,7 @@ from cortexroute.providers.errors import (
     retryability_for,
     sanitize_exception_code,
 )
+from cortexroute.providers.factory import ProviderAdapterFactory
 from cortexroute.providers.gemini import GeminiProvider
 from cortexroute.providers.groq import GroqProvider
 from cortexroute.providers.http_utils import (
@@ -28,6 +29,7 @@ __all__ = [
     "OllamaProvider",
     "OpenRouterProvider",
     "ProviderAdapter",
+    "ProviderAdapterFactory",
     "ProviderInvocationError",
     "SimulationFailure",
     "SimulationProvider",
