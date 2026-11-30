@@ -18,6 +18,7 @@ from cortexroute.domain import (
     NormalizedResponse,
     ProviderIdentity,
     ProviderName,
+    ProviderRoutingMetadata,
     ProviderTiming,
     TokenUsage,
 )
@@ -167,6 +168,30 @@ def test_normalized_response_has_no_provider_raw_fields() -> None:
                 "raw_provider_payload": {"secret": "value"},
             }
         )
+
+
+def test_routing_metadata_is_allowlisted_and_rejects_raw_fields() -> None:
+    metadata = ProviderRoutingMetadata(
+        attempt=1,
+        region="iad",
+        selected_provider="OpenAI",
+        selected_endpoint_model="openai/gpt-oss-20b",
+        available_endpoint_count=1,
+    )
+
+    dumped = metadata.model_dump()
+    assert dumped == {
+        "attempt": 1,
+        "region": "iad",
+        "selected_provider": "OpenAI",
+        "selected_endpoint_model": "openai/gpt-oss-20b",
+        "available_endpoint_count": 1,
+    }
+    with pytest.raises(ValidationError):
+        ProviderRoutingMetadata.model_validate({**dumped, "generation_time": 2016})
+
+    with pytest.raises(ValidationError):
+        ProviderRoutingMetadata(region="sensitive raw metadata text")
 
 
 def test_execution_outcome_requires_exactly_one_payload() -> None:

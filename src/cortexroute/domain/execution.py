@@ -16,6 +16,7 @@ _MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,127}$")
 _PROVIDER_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9._:/-]{1,160}$")
+_ROUTING_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _GENERIC_MESSAGE = re.compile(r"^[A-Za-z][A-Za-z0-9 ._-]{0,199}$")
 _SENSITIVE_MESSAGE = re.compile(
     r"(?i)\b(?:bearer|api[_-]?key|secret|token|payload|password|authorization)\b|sk-|[?/=]"
@@ -165,6 +166,33 @@ class TokenUsage(_StrictFrozenModel):
     total_tokens: int | None = Field(default=None, ge=0)
 
 
+class ProviderRoutingMetadata(_StrictFrozenModel):
+    """Allowlisted routing facts; no raw metadata, timing, or cost fields."""
+
+    attempt: int | None = Field(default=None, ge=1, le=100)
+    region: str | None = None
+    selected_provider: str | None = None
+    selected_endpoint_model: str | None = None
+    available_endpoint_count: int | None = Field(default=None, ge=0, le=10_000)
+
+    @field_validator("region", "selected_provider")
+    @classmethod
+    def _validate_label(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = _bounded_text(value, "routing_label", 64)
+        if not _ROUTING_LABEL.fullmatch(text):
+            raise ValueError("routing_label is not a valid label")
+        return text
+
+    @field_validator("selected_endpoint_model")
+    @classmethod
+    def _validate_endpoint_model(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        return _identifier(value, "selected_endpoint_model", _PROVIDER_MODEL_ID)
+
+
 class ProviderIdentity(_StrictFrozenModel):
     """Provider-reported identity fields, kept separate from CortexRoute IDs."""
 
@@ -255,6 +283,7 @@ class NormalizedResponse(_StrictFrozenModel):
     timing: ProviderTiming
     evidence_source: EvidenceSource = EvidenceSource.PROVIDER_REPORTED
     synthetic_cost: CostEstimate | None = None
+    routing_metadata: ProviderRoutingMetadata | None = None
 
     @field_validator("text")
     @classmethod

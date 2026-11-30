@@ -15,6 +15,7 @@ from cortexroute.domain import (
     FailureCode,
     FinishReason,
     ProviderName,
+    ProviderRoutingMetadata,
     ProviderTiming,
     Retryability,
     TokenUsage,
@@ -56,6 +57,7 @@ class TelemetryRecord(BaseModel):
     usage: TokenUsage = Field(default_factory=TokenUsage)
     timing: ProviderTiming
     cost: CostEstimate | None = None
+    routing_metadata: ProviderRoutingMetadata | None = None
     registry_version: str
     provider_metadata_version: str
     pricing_snapshot_id: str | None = None
@@ -110,3 +112,6 @@ def utc_now() -> datetime:
     """Return an aware UTC timestamp for telemetry."""
 
     return datetime.now(UTC)
+
+
+__all__ = ["ExecutionStatus", "ProviderRoutingMetadata", "TelemetryRecord", "utc_now"]

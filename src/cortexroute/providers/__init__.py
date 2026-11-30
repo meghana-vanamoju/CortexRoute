@@ -17,6 +17,7 @@ from cortexroute.providers.http_utils import (
     validate_provider_url,
 )
 from cortexroute.providers.ollama import OllamaProvider
+from cortexroute.providers.openrouter import OpenRouterProvider
 from cortexroute.providers.simulation import SimulationFailure, SimulationProvider
 
 __all__ = [
@@ -25,6 +26,7 @@ __all__ = [
     "GroqProvider",
     "ManagedHttpClient",
     "OllamaProvider",
+    "OpenRouterProvider",
     "ProviderAdapter",
     "ProviderInvocationError",
     "SimulationFailure",

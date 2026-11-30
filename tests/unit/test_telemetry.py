@@ -19,7 +19,12 @@ from cortexroute.domain import (
     Retryability,
     TokenUsage,
 )
-from cortexroute.telemetry import ExecutionStatus, InMemoryTelemetrySink, TelemetryRecord
+from cortexroute.telemetry import (
+    ExecutionStatus,
+    InMemoryTelemetrySink,
+    ProviderRoutingMetadata,
+    TelemetryRecord,
+)
 from cortexroute.telemetry.records import utc_now
 
 
@@ -67,6 +72,23 @@ def test_telemetry_record_has_no_content_or_hash_fields() -> None:
                 "raw_prompt": "synthetic-secret-prompt",
             }
         )
+
+
+def test_telemetry_record_carries_only_allowlisted_routing_metadata() -> None:
+    routing = ProviderRoutingMetadata(
+        attempt=1,
+        region="iad",
+        selected_provider="OpenAI",
+        selected_endpoint_model="openai/gpt-oss-20b",
+        available_endpoint_count=1,
+    )
+    record = _record(routing_metadata=routing)
+
+    assert record.routing_metadata == routing
+    dumped = record.model_dump()
+    assert dumped["routing_metadata"]["selected_provider"] == "OpenAI"
+    assert "strategy" not in dumped["routing_metadata"]
+    assert "summary" not in dumped["routing_metadata"]
 
 
 def test_telemetry_record_rejects_non_utc_timestamps() -> None:
