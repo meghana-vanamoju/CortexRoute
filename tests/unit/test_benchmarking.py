@@ -8,7 +8,7 @@ def test_benchmark_runner_smoke() -> None:
     report = run_benchmark(cfg)
     assert report["sample_size"] == 2
     assert set(report["strategy_summaries"].keys()) == {
-        "fixed",
+        "fixed_local",
         "rule_based",
         "ml",
         "multi_objective",
