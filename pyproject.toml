@@ -15,6 +15,8 @@ dependencies = [
     "pydantic-settings>=2.16,<3",
     "httpx>=0.29,<1",
     "scikit-learn>=1.5,<2",
+    "streamlit>=1.40,<2",
+    "plotly>=5.24,<7",
 ]
 
 [project.scripts]
@@ -55,5 +57,5 @@ files = ["src", "tests"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["sklearn", "sklearn.*"]
+module = ["sklearn", "sklearn.*", "streamlit", "streamlit.*", "plotly", "plotly.*", "pandas", "pandas.*", "requests", "requests.*"]
 ignore_missing_imports = true
