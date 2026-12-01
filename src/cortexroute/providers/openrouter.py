@@ -45,8 +45,13 @@ from cortexroute.registry import load_model_registry
 
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1/"
 _CHAT_PATH = "chat/completions"
+# Official endpoint metadata: provider.only expects the slug (``tag``), while
+# router metadata reports the human-readable ``provider_name``.
+GOOGLE_AI_STUDIO_PROVIDER_SLUG = "google-ai-studio"
+GOOGLE_AI_STUDIO_PROVIDER_NAME = "Google AI Studio"
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$")
 _SAFE_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SAFE_PROVIDER_LABEL = re.compile(r"^[A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*){0,7}$")
 _AUTO_ROUTER = re.compile(r"^(?:openrouter/)?auto(?:[:/-].*)?$", re.IGNORECASE)
 _FINISH_REASONS = {
     "stop": FinishReason.STOP,
@@ -79,6 +84,8 @@ class OpenRouterProvider:
         client: httpx.AsyncClient | None = None,
         provider_spec: ProviderSpec | None = None,
         pinned_provider: str | None = None,
+        expected_provider_name: str | None = None,
+        evidence_source: EvidenceSource = EvidenceSource.MOCK_VERIFIED,
     ) -> None:
         if model.provider is not ProviderName.OPENROUTER:
             self._reject(FailureCode.INVALID_REQUEST)
@@ -95,6 +102,8 @@ class OpenRouterProvider:
         self._api_key = api_key
         self._model = model
         self._pinned_provider = pinned_provider
+        self._expected_provider_name = expected_provider_name
+        self._evidence_source = evidence_source
         self._spec = provider_spec or load_model_registry().get_provider(ProviderName.OPENROUTER)
         self._managed = create_managed_client(
             self._spec,
@@ -162,7 +171,16 @@ class OpenRouterProvider:
             if routing is None or routing.selected_endpoint_model != served_model:
                 self._reject(FailureCode.SERVED_MODEL_MISMATCH)
         if self._pinned_provider is not None:
-            if routing is None or routing.selected_provider != self._pinned_provider:
+            # A pinned request is only successful when router metadata proves
+            # the exact authorized model and upstream handled it on attempt 1.
+            if routing is None or routing.attempt != 1:
+                self._reject(FailureCode.SERVED_MODEL_MISMATCH)
+            if served_model != model_id or routing.selected_endpoint_model != served_model:
+                self._reject(FailureCode.SERVED_MODEL_MISMATCH)
+            accepted_provider_identifiers = {self._pinned_provider}
+            if self._expected_provider_name is not None:
+                accepted_provider_identifiers.add(self._expected_provider_name)
+            if routing.selected_provider not in accepted_provider_identifiers:
                 self._reject(FailureCode.SERVED_MODEL_MISMATCH)
 
         usage_data = payload.get("usage")
@@ -201,7 +219,7 @@ class OpenRouterProvider:
                 usage=usage,
                 finish_reason=_finish_reason(payload.get("choices")),
                 timing=timing,
-                evidence_source=EvidenceSource.MOCK_VERIFIED,
+                evidence_source=self._evidence_source,
                 synthetic_cost=None,
                 routing_metadata=routing,
             )
@@ -287,7 +305,7 @@ def _routing_metadata(value: Any) -> ProviderRoutingMetadata | None:
     for endpoint in available:
         if endpoint.get("selected") is not True:
             continue
-        selected_provider = _label(endpoint.get("provider"))
+        selected_provider = _provider_label(endpoint.get("provider"))
         selected_endpoint_model = _safe_identifier(endpoint.get("model"))
         break
     attempt = _optional_count(value.get("attempt"))
@@ -319,6 +337,15 @@ def _label(value: Any) -> str | None:
         return None
     candidate = value.strip()
     return candidate if _SAFE_LABEL.fullmatch(candidate) else None
+
+
+def _provider_label(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = value.strip()
+    if len(candidate) > 64:
+        return None
+    return candidate if _SAFE_PROVIDER_LABEL.fullmatch(candidate) else None
 
 
 def _cached_tokens(value: Any) -> int | None:

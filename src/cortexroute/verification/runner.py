@@ -412,7 +412,7 @@ class VerificationRunner:
                 raise PolicyRejectionError.single("adapter", "not_available")
             if (
                 policy.mode is VerificationMode.CLOUD
-                and adapter.provider_name != ProviderName.GROQ.value
+                and adapter.provider_name != policy.provider.value
             ):
                 raise PolicyRejectionError.single("adapter", "not_available")
             adapter_health = adapter.health()

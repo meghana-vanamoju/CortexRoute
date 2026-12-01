@@ -17,6 +17,7 @@ _PROVIDER_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9._:/-]{1,160}$")
 _ROUTING_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_PROVIDER_LABEL = re.compile(r"^[A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)*$")
 _GENERIC_MESSAGE = re.compile(r"^[A-Za-z][A-Za-z0-9 ._-]{0,199}$")
 _SENSITIVE_MESSAGE = re.compile(
     r"(?i)\b(?:bearer|api[_-]?key|secret|token|payload|password|authorization)\b|sk-|[?/=]"
@@ -177,14 +178,24 @@ class ProviderRoutingMetadata(_StrictFrozenModel):
     selected_endpoint_model: str | None = None
     available_endpoint_count: int | None = Field(default=None, ge=0, le=10_000)
 
-    @field_validator("region", "selected_provider")
+    @field_validator("region")
     @classmethod
-    def _validate_label(cls, value: Any) -> str | None:
+    def _validate_region(cls, value: Any) -> str | None:
         if value is None:
             return None
         text = _bounded_text(value, "routing_label", 64)
         if not _ROUTING_LABEL.fullmatch(text):
             raise ValueError("routing_label is not a valid label")
+        return text
+
+    @field_validator("selected_provider")
+    @classmethod
+    def _validate_selected_provider(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = _bounded_text(value, "provider_label", 64)
+        if not _PROVIDER_LABEL.fullmatch(text):
+            raise ValueError("provider_label is not a valid label")
         return text
 
     @field_validator("selected_endpoint_model")

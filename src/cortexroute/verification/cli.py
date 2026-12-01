@@ -20,7 +20,11 @@ from cortexroute.domain import EvidenceSource, PolicyRejectionError, ProviderNam
 from cortexroute.providers.gemini import GeminiProvider
 from cortexroute.providers.groq import GroqProvider
 from cortexroute.providers.ollama import OllamaProvider
-from cortexroute.providers.openrouter import OpenRouterProvider
+from cortexroute.providers.openrouter import (
+    GOOGLE_AI_STUDIO_PROVIDER_NAME,
+    GOOGLE_AI_STUDIO_PROVIDER_SLUG,
+    OpenRouterProvider,
+)
 from cortexroute.registry import load_model_registry, load_pricing_snapshot
 from cortexroute.verification import (
     VerificationMode,
@@ -248,7 +252,9 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                         timeout_seconds=policy.effective_timeout_seconds,
                         provider_spec=provider_spec,
                         client=client,
-                        pinned_provider="Google AI Studio",
+                        pinned_provider=GOOGLE_AI_STUDIO_PROVIDER_SLUG,
+                        expected_provider_name=GOOGLE_AI_STUDIO_PROVIDER_NAME,
+                        evidence_source=EvidenceSource.PROVIDER_REPORTED,
                     )
                 else:
                     raise PolicyRejectionError.single("provider", "not_allowlisted")

@@ -130,3 +130,143 @@ def test_authorized_local_uses_production_wiring_and_one_request() -> None:
     assert "response_received=True" in text
     assert "successful_inference=True" in text
     assert "diagnostic_reason=none" in text
+
+
+def test_authorized_openrouter_uses_production_wiring_and_one_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    synthetic_key = "synthetic-openrouter-key-no-credential"
+    monkeypatch.setenv("OPENROUTER_API_KEY", synthetic_key)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers={"x-openrouter-request-id": "req-mock-openrouter"},
+            json={
+                "id": "gen-mock-openrouter",
+                "object": "chat.completion",
+                "model": "google/gemma-4-26b-a4b-it:free",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "OK"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 1, "total_tokens": 13},
+                "openrouter_metadata": {
+                    "requested": "google/gemma-4-26b-a4b-it:free",
+                    "strategy": "direct",
+                    "region": "iad",
+                    "attempt": 1,
+                    "is_byok": False,
+                    "endpoints": {
+                        "total": 1,
+                        "available": [
+                            {
+                                "provider": "Google AI Studio",
+                                "model": "google/gemma-4-26b-a4b-it:free",
+                                "selected": True,
+                            }
+                        ],
+                    },
+                },
+            },
+        )
+
+    client = httpx.AsyncClient(
+        base_url="https://openrouter.ai/api/v1/",
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+        trust_env=False,
+    )
+    record_path = tmp_path / "openrouter-record.json"
+    output = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output):
+            result = main(
+                [
+                    "--mode",
+                    "cloud",
+                    "--cloud-authorized",
+                    "--provider",
+                    "openrouter",
+                    "--model",
+                    "openrouter/google/gemma-4-26b-a4b-it:free",
+                    "--max-authorized-cost-usd",
+                    "0.001",
+                    "--max-output-tokens",
+                    "64",
+                    "--max-input-characters",
+                    "512",
+                    "--timeout-seconds",
+                    "30",
+                    "--record-output",
+                    str(record_path),
+                ],
+                client=client,
+            )
+    finally:
+        import asyncio
+
+        asyncio.run(client.aclose())
+
+    text = output.getvalue()
+    assert result == 0, text
+    assert len(requests) == 1
+    request = requests[0]
+    assert str(request.url) == "https://openrouter.ai/api/v1/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {synthetic_key}"
+    assert request.headers["x-openrouter-metadata"] == "enabled"
+    timeout = request.extensions.get("timeout")
+    assert timeout is not None
+    assert all(timeout[name] <= 30.0 for name in ("connect", "read", "write", "pool"))
+    body = json.loads(request.content)
+    assert body["model"] == "google/gemma-4-26b-a4b-it:free"
+    assert body["temperature"] == 0.0
+    assert body["max_tokens"] == 64
+    assert body["messages"][0]["content"] == "Reply with exactly: OK"
+    assert body["provider"]["only"] == ["google-ai-studio"]
+    assert body["provider"]["allow_fallbacks"] is False
+    assert body["provider"]["require_parameters"] is True
+    assert set(body) == {"model", "messages", "temperature", "max_tokens", "provider"}
+    assert "stream" not in body
+    assert "tools" not in body
+    assert "plugins" not in body
+    assert "reasoning" not in body
+    assert "max_price" not in body
+    assert "sort" not in body
+    assert "order" not in body
+    assert "models" not in body
+
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert record["requested_provider"] == "openrouter"
+    assert record["requested_model_key"] == "openrouter/google/gemma-4-26b-a4b-it:free"
+    assert record["requested_model_id"] == "google/gemma-4-26b-a4b-it:free"
+    assert record["reported_served_model_id"] == "google/gemma-4-26b-a4b-it:free"
+    assert record["adapter_invoked"] is True
+    assert record["http_request_dispatched"] is True
+    assert record["response_received"] is True
+    assert record["successful_inference"] is True
+    assert record["diagnostic_reason"] is None
+    assert record["usage"] == {
+        "input_tokens": 12,
+        "output_tokens": 1,
+        "total_tokens": 13,
+        "cached_tokens": None,
+        "thinking_tokens": None,
+    }
+    assert record["estimated_max_cost"]["amount"] == "0.000000"
+    assert record["estimated_max_cost"]["source"] == "estimated"
+    assert record["cost"]["amount"] == "0.000000"
+    assert record["cost"]["source"] == "estimated"
+    assert record["cost_evidence_source"] == "provider-reported"
+    assert record["evidence_classification"] == "inference-verified"
+    assert synthetic_key not in text
+    assert synthetic_key not in json.dumps(record)
+    assert "Reply with exactly: OK" not in text
+    assert "Reply with exactly: OK" not in json.dumps(record)

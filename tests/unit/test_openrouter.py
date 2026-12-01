@@ -183,6 +183,24 @@ def test_usage_request_id_finish_reason_and_allowlisted_metadata_are_normalized(
     asyncio.run(run())
 
 
+def test_provider_reported_evidence_source_is_preserved_when_explicit() -> None:
+    harness = _harness(lambda _request: httpx.Response(200, json=_payload()))
+
+    async def run() -> None:
+        provider = OpenRouterProvider(
+            _model(),
+            SecretStr(SYNTHETIC_KEY),
+            harness.base_url,
+            client=harness.client(),
+            evidence_source=EvidenceSource.PROVIDER_REPORTED,
+        )
+        response = await provider.execute(_request(), _model())
+        assert response.evidence_source is EvidenceSource.PROVIDER_REPORTED
+        await provider.aclose()
+
+    asyncio.run(run())
+
+
 def test_body_request_id_and_derived_total_are_normalized() -> None:
     payload = _payload()
     payload.pop("openrouter_metadata")

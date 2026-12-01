@@ -15,7 +15,7 @@
       "source_url": "https://openrouter.ai/api/v1/models",
       "verified_at": "2026-12-01",
       "evidence_class": "documentation-verified",
-      "notes": "Official OpenRouter catalog: google/gemma-4-26b-a4b-it:free prompt=0 completion=0 (single upstream Google AI Studio, allow_fallbacks disabled)."
+      "notes": "Official OpenRouter catalog/endpoint metadata: google/gemma-4-26b-a4b-it:free prompt=0 completion=0, no per-request limits; reasoning is not enabled by default and tools/web search are not requested. Pinned upstream google-ai-studio (Google AI Studio) with allow_fallbacks disabled."
     },
     {
       "provider": "gemini",

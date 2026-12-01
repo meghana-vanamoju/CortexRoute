@@ -3,7 +3,7 @@
 Simulation and dry-run remain the default. Local execution requires an explicit
 invocation-scoped authorization object; credentials and environment variables
 never authorize execution by themselves. Cloud execution (Phase 3A) is limited
-to the Groq provider and one allowlisted model, requires an invocation-scoped
+to exact allowlisted provider/model pairs, requires an invocation-scoped
 ``cloud_authorized`` flag plus a credential, trusted pricing, and an explicit
 cost ceiling; every other provider and model stays blocked.
 """
@@ -34,6 +34,22 @@ ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset(
         "openrouter/google/gemma-4-26b-a4b-it:free",
     }
 )
+# Exact provider/model pairs. The flat allowlists above are retained for
+# reporting, but authorization must never accept a cross-provider pairing.
+ALLOWED_CLOUD_PAIRS: frozenset[tuple[ProviderName, str]] = frozenset(
+    {
+        (ProviderName.GROQ, "groq/openai/gpt-oss-20b"),
+        (ProviderName.GEMINI, "gemini/gemini-3.5-flash-lite"),
+        (
+            ProviderName.OPENROUTER,
+            "openrouter/google/gemma-4-26b-a4b-it:free",
+        ),
+    }
+)
+# Models whose published price is explicitly zero. A trusted snapshot that
+# reports any nonzero price for these models is rejected rather than treated
+# as an authorization for paid inference.
+ZERO_PRICED_CLOUD_MODELS: frozenset[str] = frozenset({"openrouter/google/gemma-4-26b-a4b-it:free"})
 
 HARD_MAX_CONTEXT_TOKENS = 4096
 HARD_MAX_OUTPUT_TOKENS = 256
@@ -212,6 +228,10 @@ class VerificationPolicy:
             raise PolicyRejectionError.single("pricing", "unverified")
         if self.verified_input_price_per_1m_usd < 0 or self.verified_output_price_per_1m_usd < 0:
             raise PolicyRejectionError.single("pricing", "invalid")
+        if self.model_key in ZERO_PRICED_CLOUD_MODELS and (
+            self.verified_input_price_per_1m_usd != 0 or self.verified_output_price_per_1m_usd != 0
+        ):
+            raise PolicyRejectionError.single("pricing", "nonzero")
         if self.pricing_source_url is None or not self.pricing_source_url.strip():
             raise PolicyRejectionError.single("pricing_source_url", "invalid")
         if self.pricing_verified_at.tzinfo is None:
@@ -225,9 +245,7 @@ class VerificationPolicy:
         local_ok = (
             self.provider in ALLOWED_LOCAL_PROVIDERS and self.model_key in ALLOWED_LOCAL_MODELS
         )
-        cloud_ok = (
-            self.provider in ALLOWED_CLOUD_PROVIDERS and self.model_key in ALLOWED_CLOUD_MODELS
-        )
+        cloud_ok = (self.provider, self.model_key) in ALLOWED_CLOUD_PAIRS
         if self.mode is VerificationMode.CLOUD:
             if not cloud_ok:
                 field = "model_key" if self.provider in ALLOWED_CLOUD_PROVIDERS else "provider"
