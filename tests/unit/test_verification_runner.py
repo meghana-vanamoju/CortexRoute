@@ -1097,13 +1097,13 @@ def test_cloud_success_records_estimated_and_actual_cost() -> None:
     assert outcome.invoked is True
     estimate = outcome.record.estimated_max_cost
     assert estimate is not None
-    # upper bound = (512 * 0.075 + 64 * 0.30) / 1M, capped to six decimals
-    assert estimate.amount == Decimal("0.000058")
+    # upper bound = ((512 + 64) * 0.075 + 64 * 0.30) / 1M, capped up to six decimals
+    assert estimate.amount == Decimal("0.000063")
     assert "not a provider billing guarantee" in estimate.basis
     cost = outcome.record.cost
     assert cost is not None
-    # (7 * 0.075 + 5 * 0.30) / 1M, capped to six decimals
-    assert cost.amount == Decimal("0.000002")
+    # (7 * 0.075 + 5 * 0.30) / 1M, rounded up to six decimals
+    assert cost.amount == Decimal("0.000003")
     assert "not invoiced" in cost.basis
     assert outcome.record.cost_evidence_source is not None
 

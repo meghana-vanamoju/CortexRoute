@@ -119,10 +119,12 @@ class GroqProvider:
             ],
             "temperature": request.temperature,
             "max_completion_tokens": request.max_output_tokens,
-            # GPT-OSS supports variable reasoning effort; use the lowest to
-            # minimize billable reasoning tokens. External tools stay disabled.
-            "reasoning_effort": "low",
         }
+        # GPT-OSS supports variable reasoning effort; use the lowest to
+        # minimize billable reasoning tokens. External tools stay disabled.
+        # Only applied to models that document reasoning_effort support.
+        if "gpt-oss" in getattr(model, "provider_model_id", ""):
+            body["reasoning_effort"] = "low"
         headers = {
             "Accept": "application/json",
             "Authorization": f"Bearer {self._api_key.get_secret_value()}",

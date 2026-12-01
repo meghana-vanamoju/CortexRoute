@@ -23,7 +23,7 @@ from cortexroute.providers import GroqProvider, ProviderAdapter, ProviderInvocat
 from cortexroute.registry import load_model_registry
 from tests.support.http_adapters import HttpAdapterHarness
 
-MODEL_KEY = "groq/llama-3.1-8b-instant"
+MODEL_KEY = "groq/openai/gpt-oss-20b"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1/"
 PROMPT_MARKER = "SyntheticGroqMarker-8b42"
 SYNTHETIC_KEY = "synthetic-groq-key-no-credential"
@@ -49,7 +49,7 @@ def _request() -> ExecutionRequest:
 def _payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "id": "chatcmpl-synthetic",
-        "model": "llama-3.1-8b-instant",
+        "model": "openai/gpt-oss-20b",
         "system_fingerprint": "fp_synthetic_1",
         "choices": [
             {
@@ -105,7 +105,7 @@ def test_documented_chat_completion_request_is_exact() -> None:
         assert request.headers.get("accept") == "application/json"
         assert SYNTHETIC_KEY not in str(request.url)
         body = json.loads(request.content)
-        assert body["model"] == "llama-3.1-8b-instant"
+        assert body["model"] == "openai/gpt-oss-20b"
         assert body["temperature"] == pytest.approx(0.2)
         assert body["max_completion_tokens"] == 64
         assert body["messages"] == [
@@ -138,8 +138,8 @@ def test_usage_timing_request_id_and_finish_reason_are_normalized() -> None:
         provider = _provider(harness)
         response = await provider.execute(_request(), _model())
         assert response.identity.provider is ProviderName.GROQ
-        assert response.identity.requested_model_id == "llama-3.1-8b-instant"
-        assert response.identity.served_model_id == "llama-3.1-8b-instant"
+        assert response.identity.requested_model_id == "openai/gpt-oss-20b"
+        assert response.identity.served_model_id == "openai/gpt-oss-20b"
         assert response.identity.resolved_model_revision == "fp_synthetic_1"
         assert response.identity.provider_request_id == "req-header-synthetic"
         assert response.usage.input_tokens == 7

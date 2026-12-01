@@ -17,7 +17,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -64,6 +64,12 @@ _SYNTHETIC_PROMPT = "Reply with exactly: OK"
 # this value; it only satisfies the ExecutionRequest schema (upper bound 131072).
 CLOUD_CONTEXT_TOKENS = 131072
 
+# Conservative upper bound on billable input tokens for the cloud path: the
+# prompt is bounded by max_input_characters (1 char <= 1 token is a
+# conservative over-estimate for ASCII) plus a fixed overhead covering message
+# framing, role markers and provider-side normalization.
+CLOUD_INPUT_TOKEN_OVERHEAD = 64
+
 
 def _authorization_label(policy: VerificationPolicy) -> ExecutionAuthorization:
     """Record label for how (or whether) this invocation was authorized."""
@@ -86,9 +92,9 @@ def _cost_basis(text: str) -> str:
 
 
 def _cost_amount(value: Decimal) -> Decimal:
-    """CostEstimate.amount is schema-capped at six decimal places."""
+    """CostEstimate.amount is schema-capped at six decimal places (rounded up)."""
 
-    return value.quantize(Decimal("0.000001"))
+    return value.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
 
 
 class ResourcePressureError(PolicyRejectionError):
@@ -373,7 +379,7 @@ class VerificationRunner:
                 estimated_max_cost = CostEstimate(
                     amount=_cost_amount(
                         (
-                            Decimal(policy.max_input_characters)
+                            Decimal(policy.max_input_characters + CLOUD_INPUT_TOKEN_OVERHEAD)
                             * policy.verified_input_price_per_1m_usd
                             + Decimal(policy.max_output_tokens)
                             * policy.verified_output_price_per_1m_usd
