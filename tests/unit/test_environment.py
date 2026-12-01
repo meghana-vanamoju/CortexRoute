@@ -17,6 +17,7 @@ def test_project_imports_and_prefix_are_isolated() -> None:
     assert "site-packages" in package.parts or "src" in package.parts
 
 
-def test_global_scientific_packages_are_not_inherited() -> None:
-    for forbidden in ("numpy", "scipy", "pandas", "sklearn", "streamlit", "plotly", "sqlalchemy"):
+def test_unapproved_scientific_packages_are_not_inherited() -> None:
+    # scikit-learn/numpy/scipy are approved Stage 7 dependencies (pyproject.toml).
+    for forbidden in ("pandas", "streamlit", "plotly", "sqlalchemy"):
         assert importlib.util.find_spec(forbidden) is None
