@@ -1,0 +1,12 @@
+{
+  "rubric_id": "default-research-rubric",
+  "version": "v1",
+  "minimum_overall_score": 0.6,
+  "hard_fail_reasons_block": true,
+  "criteria": [
+    {"criterion_id": "instruction_compliance", "description": "Follows requested format/constraints", "max_score": 2, "weight": 1.5, "applicable_intents": [], "required": true, "hard_fail_on_zero": false},
+    {"criterion_id": "correctness", "description": "Factual/reasoning/code correctness where applicable", "max_score": 2, "weight": 2.0, "applicable_intents": [], "required": false, "hard_fail_on_zero": true},
+    {"criterion_id": "completeness", "description": "Addresses all required parts", "max_score": 2, "weight": 1.0, "applicable_intents": [], "required": true, "hard_fail_on_zero": false},
+    {"criterion_id": "relevance", "description": "Stays on task", "max_score": 2, "weight": 1.0, "applicable_intents": [], "required": true, "hard_fail_on_zero": false}
+  ]
+}

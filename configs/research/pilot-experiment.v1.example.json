@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "experiment_id": "pilot-example",
+  "git_commit": "REPLACE_WITH_COMMIT",
+  "dataset_version": "pilot-v1",
+  "query_manifest_ref": "data/research/pilot/queries.v1.jsonl",
+  "allowed_models": [
+    "ollama/llama3.2:latest",
+    "groq/openai/gpt-oss-20b"
+  ],
+  "allowed_providers": [
+    "ollama",
+    "groq"
+  ],
+  "execution_mode": "simulation",
+  "authorization": {
+    "approval_id": "PENDING",
+    "approver": "RESEARCHER",
+    "scope": "pilot-simulation-only",
+    "expires_at_utc": "2026-12-31T00:00:00Z",
+    "dry_run": true
+  },
+  "limits": {
+    "max_requests": 60,
+    "max_requests_per_model": {
+      "ollama/llama3.2:latest": 30,
+      "groq/openai/gpt-oss-20b": 30
+    },
+    "max_estimated_cost_usd_per_request": "0.01",
+    "max_estimated_cost_usd_aggregate": "1.00",
+    "timeout_seconds": 60,
+    "max_input_chars": 20000,
+    "max_output_tokens": 1024,
+    "cloud_concurrency": 1
+  },
+  "pricing_snapshot_ref": null,
+  "random_seed": 42,
+  "repetitions": 1,
+  "environment_policy": {
+    "local_execution_sequential": true,
+    "warm_cold_policy": "documented",
+    "quota_checks_required": true,
+    "retries_enabled": false,
+    "fallback_enabled": false
+  },
+  "created_at_utc": "2026-01-01T00:00:00Z",
+  "status": "planned",
+  "checksum_sha256": "929e63cc75bae2b4c5079e939efaaf52cf6f203d7a1e7b93eec6f93a7108c208"
+}

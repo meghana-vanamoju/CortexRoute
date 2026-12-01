@@ -1,0 +1,13 @@
+{
+  "policy_id": "default-label-policy",
+  "version": "v1",
+  "minimum_quality_score": 0.6,
+  "require_quality_met": true,
+  "max_latency_ms": null,
+  "max_estimated_api_cost_usd": null,
+  "reliability_min": null,
+  "reliability_min_denominator": 2,
+  "prefer_lower_latency": true,
+  "prefer_lower_cost": true,
+  "allow_dev_only_labels": true
+}
