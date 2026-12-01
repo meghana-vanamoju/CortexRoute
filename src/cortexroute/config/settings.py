@@ -139,7 +139,7 @@ class Settings(BaseSettings):
     dashboard_host: str = "127.0.0.1"
     dashboard_port: int = 8501
 
-    database_url: str = "sqlite:///./data/cortexroute.db"
+    database_url: str = "sqlite:///./data/runtime/cortexroute.db"
     artifact_checksum_algorithm: str = "sha256"
     raw_evidence_dir: Path = Path("evidence/raw")
     generated_artifact_dir: Path = Path("artifacts")

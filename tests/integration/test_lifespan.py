@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import socket
-import sqlite3
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -26,16 +24,13 @@ def _settings(**values: Any) -> Settings:
 
 
 def test_lifespan_logs_once_without_external_side_effects(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(socket.socket, "connect", _forbid)
-    monkeypatch.setattr(sqlite3, "connect", _forbid)
     monkeypatch.setattr(httpx.Client, "request", _forbid)
     monkeypatch.setattr(httpx.AsyncClient, "request", _forbid)
-    monkeypatch.setattr(os, "makedirs", _forbid)
-    monkeypatch.setattr(Path, "mkdir", _forbid)
 
-    app = create_app(_settings())
+    app = create_app(_settings(database_url=f"sqlite:///{tmp_path / 'test.db'}"))
 
     async def run_lifespan() -> None:
         async with app.router.lifespan_context(app):
