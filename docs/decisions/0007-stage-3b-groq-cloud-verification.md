@@ -35,3 +35,10 @@ Stage 3B Phase 2A completed local Llama verification. Phase 3A adds the *control
 - The cloud harness is fully implemented and unit-tested offline.
 EOF
 echo done
+## Amendment (2026-12-01, Stage 3 final quality gate)
+
+- Cloud allowlist expanded in controlled phases to exact provider/model pairs including `groq/openai/gpt-oss-20b`, `gemini/gemini-3.5-flash-lite` (fail-closed on thinking bound), and `openrouter/google/gemma-4-26b-a4b-it:free` (zero-priced, pinned upstream).
+- Groq successful inference was verified for `groq/openai/gpt-oss-20b` as a controlled smoke observation; usage is provider-reported, cost is estimated from usage × trusted pricing.
+- OpenRouter pre-dispatch adapter identity bug was corrected; a subsequent real attempt failed with `rate_limiting` and is recorded as `failed-real-attempt`.
+- Evidence provenance: injected MockTransport production-wiring tests are `mock-verified`; only successful real provider execution is `inference-verified`.
+- Record schema `1.2` adds optional `http_status_code` and `prompt_compliance`; historical records remain unchanged.

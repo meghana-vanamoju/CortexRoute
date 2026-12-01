@@ -47,3 +47,9 @@ Negative:
 - New verification tests pass offline.
 - Ruff, strict mypy, locked dependency checks, build, and audit remain clean.
 - No real inference, cloud access, model download, or credential configuration occurs in Phase 1.
+## Amendment (2026-12-01, Stage 3 final quality gate)
+
+- Controlled real inference observations were recorded for local Ollama `llama3.2:latest` and Groq `groq/openai/gpt-oss-20b`; they are verification observations, not formal benchmarks.
+- OpenRouter Gemma 4 had one pre-dispatch rejection (adapter identity bug, fixed) and one failed real attempt (`rate_limiting`, `failed-real-attempt`).
+- Gemini Flash-Lite remains deferred/fail-closed on thinking-token cost bound; Qwen 3 8B remains deferred on hardware constraints.
+- No further real inference is authorized. MockTransport production-wiring tests must be classified as `mock-verified`.

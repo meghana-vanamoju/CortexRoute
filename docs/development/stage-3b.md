@@ -255,3 +255,37 @@ read -rs GROQ_API_KEY; export GROQ_API_KEY
 - `http_request_dispatched`: True only when a real request was dispatched; None when unknown.
 - `estimated_max_cost`: pre-execution upper bound (separate from post-execution `cost`).
 - Cloud record fields: `cloud_authorized`, `pricing_source_url`, `pricing_verified_at`, `estimated_max_cost`.
+
+---
+
+# Stage 3 Final Quality Gate
+
+> **Status:** `[Validated - quality gate complete]` on 2026-12-01 (local/CI validation), with bounded real-inference evidence limited to previously authorized runs. No further real inference was performed.
+
+## Provider verification matrix
+
+| Provider / model | Status | Evidence class | Notes |
+|---|---|---|---|
+| Ollama `ollama/llama3.2:latest` | Inference-verified (local) | `inference-verified` (historical record; external service-log corroboration unavailable) | Successful controlled smoke check. Single observation, not a formal benchmark. |
+| Groq `groq/openai/gpt-oss-20b` | Inference-verified (cloud) | `inference-verified` | Successful controlled smoke check with provider-reported usage. Cost recorded as estimated from usage × trusted pricing; not provider-reported billed cost. |
+| Ollama `ollama/qwen3:8b` | Deferred | `not-executed` | Hardware/resource constraints; no weakening of resource limits. |
+| Gemini `gemini/gemini-3.5-flash-lite` | Deferred | `not-executed` / fail-closed | Unresolved thinking-token cost bound; cloud execution remains fail-closed. |
+| OpenRouter `openrouter/google/gemma-4-26b-a4b-it:free` | Failed real attempt | `failed-real-attempt` | Attempt 1 rejected pre-dispatch by internal adapter identity bug (`adapter_initialization_failed`). Bug fixed. Attempt 2 dispatched real request and failed with `rate_limiting`; run `verify-97649d9fd65143f19784173d4e87a136`. No automatic retry. |
+
+## Corrections completed
+
+- **Evidence provenance**: CLI-injected MockTransport execution is classified as `mock-verified`, not `inference-verified`. Production wiring coverage remains through real `cli.main()` + `MockTransport`.
+- **Cost provenance**: post-execution usage×trusted-price costs are recorded as `source="estimated"` with `cost_evidence_source="estimated"`. Provider-reported usage is preserved separately. Unknown cost remains null. Zero published pricing does not establish billed cost.
+- **Execution telemetry**: `http_request_dispatched` is `false` for confirmed no-dispatch, `true` when an HTTP response/status was observed, and `null` when dispatch/response status cannot be established. `response_received` is true for HTTP error responses and successful inference responses. Failed-request latency is preserved when measured. Sanitized HTTP status is recorded.
+- **Provider timing**: Groq `usage.prompt_time`/`completion_time`/`total_time` are mapped to provider-reported prompt/completion/total timing fields; prompt processing is not classified as model-load time. Software latency remains separate.
+- **Record schema**: bumped to `1.2` with optional `http_status_code` and `prompt_compliance` fields. Old records remain readable; historical evidence files unchanged.
+- **Exact-ok compliance**: future verifications may record a safe boolean `prompt_compliance`; historical records are not retrospectively inferred.
+
+## Remaining limitations
+
+- No formal research benchmark claims; current successes are verification observations only.
+- OpenRouter real-inference success not established.
+- Gemini cloud inference deferred until thinking-token cost bound is resolved.
+- Qwen 3 8B local inference deferred on hardware constraints.
+- Cloud cost accounting is estimated from observed usage and trusted pricing; not provider billing.
+- Groq/OpenRouter successful observations do not establish entitlement, quality, reliability, or routing suitability.
