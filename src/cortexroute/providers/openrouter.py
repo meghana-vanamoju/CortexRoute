@@ -78,6 +78,7 @@ class OpenRouterProvider:
         *,
         client: httpx.AsyncClient | None = None,
         provider_spec: ProviderSpec | None = None,
+        pinned_provider: str | None = None,
     ) -> None:
         if model.provider is not ProviderName.OPENROUTER:
             self._reject(FailureCode.INVALID_REQUEST)
@@ -93,6 +94,7 @@ class OpenRouterProvider:
         self._require_registered_model(model_id)
         self._api_key = api_key
         self._model = model
+        self._pinned_provider = pinned_provider
         self._spec = provider_spec or load_model_registry().get_provider(ProviderName.OPENROUTER)
         self._managed = create_managed_client(
             self._spec,
@@ -125,6 +127,12 @@ class OpenRouterProvider:
             self._reject(FailureCode.INVALID_REQUEST)
         self._require_registered_model(model_id)
         started = time.perf_counter_ns()
+        provider_routing: dict[str, Any] = {
+            "allow_fallbacks": False,
+            "require_parameters": True,
+        }
+        if self._pinned_provider is not None:
+            provider_routing["only"] = [self._pinned_provider]
         body = {
             "model": model_id,
             "messages": [
@@ -133,7 +141,7 @@ class OpenRouterProvider:
             ],
             "temperature": request.temperature,
             "max_tokens": request.max_output_tokens,
-            "provider": {"allow_fallbacks": False, "require_parameters": True},
+            "provider": provider_routing,
         }
         headers = {
             "Accept": "application/json",
@@ -152,6 +160,9 @@ class OpenRouterProvider:
         routing = _routing_metadata(payload.get("openrouter_metadata"))
         if served_model is not None and served_model != model_id:
             if routing is None or routing.selected_endpoint_model != served_model:
+                self._reject(FailureCode.SERVED_MODEL_MISMATCH)
+        if self._pinned_provider is not None:
+            if routing is None or routing.selected_provider != self._pinned_provider:
                 self._reject(FailureCode.SERVED_MODEL_MISMATCH)
 
         usage_data = payload.get("usage")

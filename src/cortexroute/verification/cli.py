@@ -248,6 +248,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                         timeout_seconds=policy.effective_timeout_seconds,
                         provider_spec=provider_spec,
                         client=client,
+                        pinned_provider="Google AI Studio",
                     )
                 else:
                     raise PolicyRejectionError.single("provider", "not_allowlisted")
