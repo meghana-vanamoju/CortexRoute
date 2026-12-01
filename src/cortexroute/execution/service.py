@@ -36,6 +36,7 @@ class ExecutionResult:
     latency_ms: float | None
     estimated_cost_usd: str | None
     usage: dict[str, Any] | None
+    timing: dict[str, Any] | None
     error_code: str | None
     error_message: str | None
     attempts: list[dict[str, Any]]
@@ -53,6 +54,7 @@ class ExecutionResult:
             "latency_ms": self.latency_ms,
             "estimated_cost_usd": self.estimated_cost_usd,
             "usage": self.usage,
+            "timing": self.timing,
             "error_code": self.error_code,
             "error_message": self.error_message,
             "attempts": self.attempts,
@@ -64,10 +66,13 @@ class ExecutionResult:
 
 class RoutingExecutionService:
     def __init__(
-        self, registry: ModelRegistry | None = None, store: SQLiteStore | None = None
+        self,
+        registry: ModelRegistry | None = None,
+        store: SQLiteStore | None = None,
+        engine: RoutingEngine | None = None,
     ) -> None:
         self.registry = registry or load_model_registry()
-        self.engine = RoutingEngine(registry=self.registry)
+        self.engine = engine or RoutingEngine(registry=self.registry)
         self.store = store
 
     async def execute(
@@ -81,6 +86,7 @@ class RoutingExecutionService:
         allowed_models: tuple[str, ...] = VERIFIED_LIVE_MODELS,
         evidence_mode: str = "simulated",
         simulated_failure: SimulationFailure | None = None,
+        simulated_failure_plan: tuple[SimulationFailure | None, ...] | None = None,
         max_retries: int = 1,
         max_fallbacks: int = 2,
         deadline_seconds: float = 10.0,
@@ -146,6 +152,7 @@ class RoutingExecutionService:
                         float(err["latency_ms"]),
                         None,
                         None,
+                        None,
                         "deadline_exceeded",
                         str(err["error_message"]),
                         attempts,
@@ -156,11 +163,17 @@ class RoutingExecutionService:
                     return result
                 try:
                     model = self.registry.get_model(model_key)
+                    planned_failure = simulated_failure
+                    if (
+                        simulated_failure_plan is not None
+                        and len(attempts) < len(simulated_failure_plan)
+                    ):
+                        planned_failure = simulated_failure_plan[len(attempts)]
                     provider = SimulationProvider(
                         model=model,
                         seed=42,
                         synthetic_price_per_1k_usd=Decimal("0.000001"),
-                        failure_scenario=simulated_failure,
+                        failure_scenario=planned_failure,
                     )
                     req = ExecutionRequest(
                         request_id=request_id,
@@ -196,6 +209,7 @@ class RoutingExecutionService:
                         if resp.synthetic_cost
                         else None,
                         usage=resp.usage.model_dump(mode="json"),
+                        timing=resp.timing.model_dump(mode="json"),
                         error_code=None,
                         error_message=None,
                         attempts=attempts,
@@ -253,6 +267,7 @@ class RoutingExecutionService:
             latency_ms=(time.perf_counter() - started) * 1000,
             estimated_cost_usd=None,
             usage=None,
+            timing=None,
             error_code=str(last.get("error_code", "no_eligible_model"))
             if last.get("error_code") is not None
             else "no_eligible_model",
