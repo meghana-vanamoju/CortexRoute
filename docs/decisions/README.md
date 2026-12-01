@@ -24,6 +24,7 @@
 |---|---|---|
 | [0005 — Stage 3 model registry and provider integrations](0005-stage-3-registry-and-providers.md) | Versioned registry, provider-neutral contracts, mock-tested HTTPX adapters, internal-only execution, bounded telemetry. | `[Accepted]` for Stage 3A; live verification requires Stage 3B approval. |
 | [0006 — Stage 3B controlled verification infrastructure](0006-stage-3b-controlled-verification.md) | Invocation-scoped authorization, dedicated verification harness, conservative resource policy, mock-tested verification. | `[Accepted]` for Phase 1; real inference remains `[Not Authorized]`. |
+| [0007 — Stage 3B Phase 3A controlled Groq cloud inference (offline)](0007-stage-3b-groq-cloud-verification.md) | Groq-only cloud harness, trusted pricing snapshot, fail-closed bounds; offline only. | `[Accepted]` for offline implementation; real inference and credentials `[Not Authorized]`. |
 ## Evidence labels
 
 `[Accepted]` means the engineering decision is approved for planning. It does not mean the tooling has been implemented, validated in isolation, or authorized for live use. `[Pending Verification]` and `[Pending Decision]` items inside each record remain open.

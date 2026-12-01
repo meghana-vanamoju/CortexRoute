@@ -184,3 +184,72 @@ The two resource snapshots are point-in-time observations, not continuous minimu
 The record does not contain generated response text. The smoke test establishes successful normalized inference, provider/model identity and execution bounds. It does not establish exact response compliance, model quality, reliability or routing suitability.
 
 No quality, reliability or routing conclusion should be drawn from this single smoke test.
+
+---
+
+# Stage 3B Phase 3A — Controlled Groq Cloud Inference (Offline Implementation)
+
+> **Status:** Implemented offline (no credentials, no real inference, no network in tests). Awaiting separate authorization for credential configuration and real Groq inference.
+
+## Verified Groq Documentation (2026-12-01, unauthenticated)
+
+| Item | Value | Source |
+|---|---|---|
+| API base URL | `https://api.groq.com/openai/v1` | console.groq.com/docs/quickstart.md |
+| Chat completions endpoint | `POST /openai/v1/chat/completions` | console.groq.com/docs/models.md (OpenAI-compatible) |
+| Auth | `Authorization: Bearer $GROQ_API_KEY` (env var `GROQ_API_KEY`) | quickstart.md |
+| Model `llama-3.1-8b-instant` | Enterprise, ~560 tps, context window 131,072, max completion 131,072, text-only, tool use + JSON object mode | docs/model/llama-3.1-8b-instant.md |
+| Pricing | **Contact Sales — not publicly listed** | docs/models.md (PRICE PER 1M TOKENS = "Contact Sales") |
+| Rate limits (developer plan) | **Contact Sales — not listed in Free/Developer tables** | docs/models.md, docs/rate-limits.md |
+| Free/Developer plan tables | do not include `llama-3.1-8b-instant` | docs/rate-limits.md |
+| Deprecation | Deprecated 2026-08-16 for free and developer tiers; enterprise committed-spend contracts unaffected; recommended replacement `openai/gpt-oss-20b` | docs/deprecations.md |
+| Errors | 400/401/403/404/413/422/424/429/498/499/500/502/503; error object `{"error":{"message","type"}}` | docs/errors.md |
+| Rate-limit headers | `retry-after`, `x-ratelimit-limit-requests`, `x-ratelimit-limit-tokens`, `x-ratelimit-remaining-*`, `x-ratelimit-reset-*` | docs/rate-limits.md |
+| Data retention | By default Groq does not retain customer data for inference requests; usage metadata always retained | docs/your-data.md |
+| Billing | Free tier exists; progressive thresholds $1/$10/$100/$500/$1000; spend limits available | docs/billing-faqs.md |
+| Service tiers | performance (enterprise), on_demand (default), flex, auto | docs/service-tiers.md |
+| groq.com/pricing | 308 redirect to `/` (no public pricing page) | observed 2026-12-01 |
+
+## Cloud Authorization Invariants (Phase 3A)
+
+- Provider: `groq` only; model: `groq/llama-3.1-8b-instant` only; 1 request, concurrency 1, timeout <= 30s (cloud), input <= 512 chars, output <= 64 tokens (cloud), prompt id `exact-ok` (`"Reply with exactly: OK"`).
+- `cloud_authorized` forced False outside CLOUD mode; `local_authorized` forced False in CLOUD and in SIMULATION.
+- CLOUD mode requires `cloud_authorized=True` at construction, cloud allowlist pair, `resource_policy=None`, valid cloud bounds, credential present, and full pricing validation (nonnegative, tz-aware non-future nonblank URL).
+- Credentials only via `Settings.groq_api_key` / `GROQ_API_KEY`, read only in the authorized cloud path; synthetic keys only in tests; no `.env` creation.
+- Trusted pricing via versioned resource `pricing-snapshot.v1.json` loaded by `load_pricing_snapshot()`; CLI cannot supply arbitrary prices (price flags removed).
+- Pre-execution estimated max cost recorded separately from post-execution cost (usage x verified price, source `estimated`).
+- Evidence provenance: real success = `inference-verified` (provider-reported), MockTransport = `mock-verified`, simulation = `simulated`, dry-run/early rejection = `not-executed`, failed real attempt = `failed-real-attempt`.
+- Exact HTTPS `api.groq.com`, exact endpoint, redirects disabled, env proxies disabled, sanitized errors.
+
+## Trusted Pricing Snapshot
+
+- Resource: `src/cortexroute/registry/resources/pricing-snapshot.v1.json`.
+- Loader: `cortexroute.registry.pricing.load_pricing_snapshot()` with strict schema validation (Decimal, provider/model identity, currency, units, HTTPS source URL, tz-aware non-future verification date, evidence class, staleness).
+- The committed entry for `groq/llama-3.1-8b-instant` has `price_status: not-publicly-listed` and null prices because official Groq documentation publishes no per-token price (Enterprise / Contact Sales); `is_usable` returns False, so cloud mode fails closed on pricing.
+
+## Known Blockers for Real Groq Inference (to be resolved before separate authorization)
+
+1. **Account entitlement**: `llama-3.1-8b-instant` is deprecated for free and developer tiers as of 2026-08-16 and is Enterprise-only ("Contact Sales" rate limits); a standard API key may receive 403/404. Account accessibility is not yet verified (`account_accessible: false`).
+2. **Pricing**: no public per-token price is documented; trusted pricing snapshot is fail-closed until a verified price is committed (e.g. from an official enterprise quote or account billing dashboard), recorded with source URL, verification date, and evidence class.
+3. **Rate limits**: not published for the developer plan for this model.
+
+## Cloud CLI Usage (offline, fail-closed today)
+
+```
+python -m cortexroute.verification.cli --mode cloud --cloud-authorized --max-authorized-cost-usd 0.01
+# -> verification_error=PolicyRejectionError (pricing unverified) until a trusted price is committed
+```
+
+Credential setup (future, user-side, temporary env var):
+```
+read -rs GROQ_API_KEY; export GROQ_API_KEY
+# cleanup: unset GROQ_API_KEY
+```
+
+## Evidence Schema
+
+- `execution_authorization`: `local_authorized` | `cloud_authorized` | `simulation` | `dry_run` | `not_authorized`.
+- `evidence_classification`: `inference-verified` | `mock-verified` | `simulated` | `not-executed` | `failed-real-attempt`.
+- `http_request_dispatched`: True only when a real request was dispatched; None when unknown.
+- `estimated_max_cost`: pre-execution upper bound (separate from post-execution `cost`).
+- Cloud record fields: `cloud_authorized`, `pricing_source_url`, `pricing_verified_at`, `estimated_max_cost`.
