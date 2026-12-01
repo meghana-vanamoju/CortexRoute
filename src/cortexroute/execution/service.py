@@ -164,9 +164,8 @@ class RoutingExecutionService:
                 try:
                     model = self.registry.get_model(model_key)
                     planned_failure = simulated_failure
-                    if (
-                        simulated_failure_plan is not None
-                        and len(attempts) < len(simulated_failure_plan)
+                    if simulated_failure_plan is not None and len(attempts) < len(
+                        simulated_failure_plan
                     ):
                         planned_failure = simulated_failure_plan[len(attempts)]
                     provider = SimulationProvider(

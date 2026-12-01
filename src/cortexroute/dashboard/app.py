@@ -323,7 +323,12 @@ def page_benchmarks() -> None:
         if sel:
             art, derr = safe_call(api.benchmark_artifact, sel)
             if not derr and art:
-                st.download_button("Download JSON", data=json.dumps(art, indent=2), file_name=sel, mime="application/json")
+                st.download_button(
+                    "Download JSON",
+                    data=json.dumps(art, indent=2),
+                    file_name=sel,
+                    mime="application/json",
+                )
 
 
 def page_analytics() -> None:
@@ -396,7 +401,15 @@ def page_analytics() -> None:
         if not derr and art:
             ss = art.get("strategy_summaries", {})
             if ss:
-                bdf = pd.DataFrame([{"strategy": k, **{kk: vv for kk, vv in v.items() if not isinstance(vv, dict)}} for k,v in ss.items()])
+                bdf = pd.DataFrame(
+                    [
+                        {
+                            "strategy": k,
+                            **{kk: vv for kk, vv in v.items() if not isinstance(vv, dict)},
+                        }
+                        for k, v in ss.items()
+                    ]
+                )
                 st.dataframe(bdf, use_container_width=True, hide_index=True)
     else:
         st.info("No benchmark artifacts found.")

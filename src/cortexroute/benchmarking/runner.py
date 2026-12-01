@@ -75,7 +75,7 @@ def run_benchmark(config: BenchmarkConfig) -> dict[str, Any]:
 async def run_benchmark_async(config: BenchmarkConfig) -> dict[str, Any]:
     svc = RoutingExecutionService()
     pref = RoutingPreference(config.preference)
-    ts = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     safe_name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in config.name)[:20]
     run_id = f"b-{ts}-{safe_name}"
     started = datetime.now(UTC)
@@ -158,11 +158,21 @@ async def run_benchmark_async(config: BenchmarkConfig) -> dict[str, Any]:
 
     # relative deltas vs fixed baseline
     baseline: dict[str, Any] = strategy_summaries.get("fixed", {})
-    base_lat = (baseline.get("latency_ms") or {}).get("avg") if isinstance(baseline.get("latency_ms"), dict) else None
-    base_cost = (baseline.get("estimated_cost_usd") or {}).get("avg") if isinstance(baseline.get("estimated_cost_usd"), dict) else None
+    base_lat = (
+        (baseline.get("latency_ms") or {}).get("avg")
+        if isinstance(baseline.get("latency_ms"), dict)
+        else None
+    )
+    base_cost = (
+        (baseline.get("estimated_cost_usd") or {}).get("avg")
+        if isinstance(baseline.get("estimated_cost_usd"), dict)
+        else None
+    )
     for _strat, s in strategy_summaries.items():
-        lat_d = s.get("latency_ms"); lat = lat_d.get("avg") if isinstance(lat_d, dict) else None
-        cost_d = s.get("estimated_cost_usd"); cost = cost_d.get("avg") if isinstance(cost_d, dict) else None
+        lat_d = s.get("latency_ms")
+        lat = lat_d.get("avg") if isinstance(lat_d, dict) else None
+        cost_d = s.get("estimated_cost_usd")
+        cost = cost_d.get("avg") if isinstance(cost_d, dict) else None
         s["relative_vs_fixed_baseline"] = {
             "latency_avg_delta_ms": (lat - base_lat)
             if lat is not None and base_lat is not None

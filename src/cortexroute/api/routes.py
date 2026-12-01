@@ -202,20 +202,27 @@ async def benchmark_artifacts() -> dict[str, Any]:
             data = json.loads(p.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             continue
-        items.append({
-            "run_id": data.get("experiment_id") or p.stem,
-            "file": p.name,
-            "benchmark_name": data.get("benchmark_name"),
-            "started_at_utc": data.get("started_at_utc"),
-            "sample_size": data.get("sample_size"),
-            "evidence_mode": data.get("evidence_mode"),
-        })
+        items.append(
+            {
+                "run_id": data.get("experiment_id") or p.stem,
+                "file": p.name,
+                "benchmark_name": data.get("benchmark_name"),
+                "started_at_utc": data.get("started_at_utc"),
+                "sample_size": data.get("sample_size"),
+                "evidence_mode": data.get("evidence_mode"),
+            }
+        )
     return {"items": items}
 
 
 @router.get("/benchmarks/artifacts/{file_name}")
 async def benchmark_artifact_download(file_name: str) -> dict[str, Any]:
-    if "/" in file_name or "\\" in file_name or ".." in file_name or not file_name.endswith(".json"):  # noqa: E501
+    if (
+        "/" in file_name
+        or "\\" in file_name
+        or ".." in file_name
+        or not file_name.endswith(".json")
+    ):
         raise HTTPException(status_code=400, detail="invalid_file_name")
     p = Path("docs/experiments/artifacts") / file_name
     if not p.exists():
