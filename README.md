@@ -70,7 +70,9 @@ Research integrity rule: no result, citation, novelty claim, comparison, or impr
 
 ---
 
-## Current MVP quick start (Stages 9–11, simulation-only)
+## Current MVP quick start (simulation-only)
+
+Dashboard redesign (feature/ui-redesign): shared design system in `src/cortexroute/dashboard/design.py`, light/dark themes via sidebar toggle + `?theme=` query param, theme-aware charts/tables/controls. See `docs/development/stage-ui-redesign-validation.md`.
 
 > **Simulation default.** No real provider requests, no API keys, no paid inference, no model downloads required.
 
@@ -87,6 +89,11 @@ uv run streamlit run src/cortexroute/dashboard/app.py --server.address 127.0.0.1
 Convenience scripts: `./scripts/start_backend.sh`, `./scripts/start_dashboard.sh`.
 
 Runtime SQLite DB (gitignored): `data/runtime/cortexroute.db`.
+
+The dashboard opens in dark mode. Use the sidebar theme switch to change appearance;
+the selection is retained in the browser URL and across Streamlit reruns/navigation.
+The seven pages are Overview, AI Playground, Routing Inspector, Model Registry,
+Benchmark Lab, Analytics, and Request History.
 
 ## 1. Project overview
 
@@ -828,20 +835,29 @@ API rules:
 
 ## 25. Frontend and dashboard architecture
 
-Streamlit and Plotly are proposed for a research analytics dashboard. The dashboard is a read-only consumer of backend-owned data.
+Streamlit and Plotly provide a research and observability dashboard. Operational
+metrics and execution records are read from the backend; model-development
+comparisons are shown separately from simulated execution telemetry.
 
-Planned pages `[Planned]`:
+Implemented pages:
 
 | Page | Purpose |
 |---|---|
-| Overview | Run status, evidence counts, provider health, and current configuration mode. |
-| Routing Explorer | Inspect a decision, candidate list, explanation, and selected strategy. |
-| Query Analytics | Task and complexity distributions, feature summaries, duplicate groups. |
-| Model Comparison | Quality, cost, latency, reliability, and suitability views by model. |
-| Trade-off Analysis | Cost-quality-latency scatter plots and constrained comparisons. |
-| Reliability and Fallback | Failures, timeouts, retries, fallback paths, and success rates. |
-| Benchmark Runs | Run metadata, seeds, manifests, checksums, and approved summaries. |
-| Data Integrity | Split independence, leakage checks, evidence classes, and manifest versions. |
+| Overview | Request totals, latency, estimated cost, recent token/fallback data, model/strategy distributions, and backend status. |
+| AI Playground | Simulation-only query execution with routing metadata and retry/fallback history. |
+| Routing Inspector | Query features, eligible/excluded candidates, scores, confidence when supplied, and decision explanation. |
+| Model Registry | Provider-grouped model catalog, declared capabilities, verification provenance, and pricing references. |
+| Benchmark Lab | Bounded simulated strategy comparisons, retained benchmark runs, and downloadable JSON artifacts. |
+| Analytics | Persisted execution telemetry and separately labeled synthetic ML-development metrics/confusion matrices. |
+| Request History | Privacy-safe persisted request records, server-side filters, pagination, and execution details. |
+
+The saved EXP-3 Logistic Regression and Random Forest metrics are synthetic
+development evaluation only; they are not empirical routing accuracy or production
+performance evidence. The theme palette is defined centrally in the dashboard
+design components; `.streamlit/config.toml` only sets Streamlit's default
+baseline. The sidebar switch applies the selected palette to native controls,
+explanations, tables, and Plotly charts. Interactive control boundaries use a
+separate higher-contrast token; the subtler palette border remains for surfaces.
 
 Display rules:
 
