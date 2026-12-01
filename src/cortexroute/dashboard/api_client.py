@@ -59,5 +59,11 @@ class ApiClient:
     def benchmark_results(self) -> dict[str, Any]:
         return self.get("/api/v1/benchmarks/results")
 
+    def benchmark_artifacts(self) -> dict[str, Any]:
+        return self.get("/api/v1/benchmarks/artifacts")
+
+    def benchmark_artifact(self, file_name: str) -> dict[str, Any]:
+        return self.get(f"/api/v1/benchmarks/artifacts/{file_name}")
+
     def ml_status(self) -> dict[str, Any]:
         return self.get("/api/v1/ml/status")

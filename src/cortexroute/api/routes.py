@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import time
+from pathlib import Path
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -11,7 +13,6 @@ from pydantic import BaseModel, Field
 from cortexroute.api.context import get_request_id
 from cortexroute.providers.simulation import SimulationFailure
 from cortexroute.registry import load_model_registry
-from cortexroute.routing.engine import RoutingEngine
 from cortexroute.routing.types import RoutingPreference, RoutingStrategy
 
 router = APIRouter()
@@ -52,8 +53,8 @@ async def list_models() -> dict[str, Any]:
 
 
 @router.post("/route")
-async def route_query(req: RouteRequest) -> dict[str, Any]:
-    engine = RoutingEngine()
+async def route_query(req: RouteRequest, request: Request) -> dict[str, Any]:
+    engine = request.app.state.routing_engine
     decision = engine.route(
         req.query, strategy=req.strategy, preference=req.preference, fixed_model=req.fixed_model
     )
@@ -190,9 +191,48 @@ async def benchmark_results(
     return {"items": request.app.state.store.list_benchmarks(limit=limit)}
 
 
+@router.get("/benchmarks/artifacts")
+async def benchmark_artifacts() -> dict[str, Any]:
+    art = Path("docs/experiments/artifacts")
+    if not art.exists():
+        return {"items": []}
+    items = []
+    for p in sorted(art.glob("*.json"), reverse=True)[:20]:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        items.append(
+            {
+                "run_id": data.get("experiment_id") or p.stem,
+                "file": p.name,
+                "benchmark_name": data.get("benchmark_name"),
+                "started_at_utc": data.get("started_at_utc"),
+                "sample_size": data.get("sample_size"),
+                "evidence_mode": data.get("evidence_mode"),
+            }
+        )
+    return {"items": items}
+
+
+@router.get("/benchmarks/artifacts/{file_name}")
+async def benchmark_artifact_download(file_name: str) -> dict[str, Any]:
+    if (
+        "/" in file_name
+        or "\\" in file_name
+        or ".." in file_name
+        or not file_name.endswith(".json")
+    ):
+        raise HTTPException(status_code=400, detail="invalid_file_name")
+    p = Path("docs/experiments/artifacts") / file_name
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="artifact_not_found")
+    return cast(dict[str, Any], json.loads(p.read_text(encoding="utf-8")))
+
+
 @router.get("/ml/status")
-async def ml_status() -> dict[str, Any]:
-    engine = RoutingEngine()
+async def ml_status(request: Request) -> dict[str, Any]:
+    engine = request.app.state.routing_engine
     info = engine.ml_info
     return {
         "algorithm": info.algorithm,
