@@ -11,6 +11,9 @@ Implemented on `feature/benchmarking-validation` (simulation-only). Stage 4B emp
 - Outputs: per-query observations, strategy aggregation, model selection distributions, success/failure/fallback counts, avg/median/p95 latency, estimated total/avg cost, token usage, relative deltas vs fixed baseline, duration, JSON+CSV exports, evidence/provenance metadata.
 - Simulated provider latency separated from software execution time where available; unknowns not converted to zero. No real-world cost savings/inference acceleration claims. No fabricated quality scores.
 
+## Optimization preference investigation
+- Preferences produce measurably different routing decisions: speed_optimized and balanced favor groq/openai/gpt-oss-20b; cost_optimized favors ollama/llama3.2:latest. Earlier '24 identical' report was a stale artifact; corrected to 0 identical / 24 different.
+
 ## Stage 14 — Experimental evaluation
 Script: `scripts/run_experiments.py` (outputs `docs/experiments/stage-12-15-results.json`, `stage-12-15-summary.md`, artifacts).
 
