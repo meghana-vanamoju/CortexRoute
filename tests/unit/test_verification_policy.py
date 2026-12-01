@@ -158,8 +158,8 @@ _PRICING_AT = datetime(2026, 1, 15, tzinfo=UTC)
 def _cloud_policy(**overrides: object) -> VerificationPolicy:
     kwargs: dict[str, object] = {
         "cloud_credential_available": True,
-        "verified_input_price_per_1m_usd": Decimal("0.05"),
-        "verified_output_price_per_1m_usd": Decimal("0.08"),
+        "verified_input_price_per_1m_usd": Decimal("0.075"),
+        "verified_output_price_per_1m_usd": Decimal("0.30"),
         "pricing_source_url": _PRICING_URL,
         "pricing_verified_at": _PRICING_AT,
         "max_authorized_cost_usd": Decimal("0.01"),
@@ -170,7 +170,7 @@ def _cloud_policy(**overrides: object) -> VerificationPolicy:
 
 def test_cloud_allowlists_are_exact() -> None:
     assert ALLOWED_CLOUD_PROVIDERS == {ProviderName.GROQ}
-    assert ALLOWED_CLOUD_MODELS == {"groq/llama-3.1-8b-instant"}
+    assert ALLOWED_CLOUD_MODELS == {"groq/openai/gpt-oss-20b"}
 
 
 def test_cloud_policy_requires_invocation_authorization() -> None:
@@ -178,12 +178,12 @@ def test_cloud_policy_requires_invocation_authorization() -> None:
         VerificationPolicy(
             mode=VerificationMode.CLOUD,
             provider=ProviderName.GROQ,
-            model_key="groq/llama-3.1-8b-instant",
+            model_key="groq/openai/gpt-oss-20b",
             cloud_authorized=False,
             cloud_credential_available=True,
             max_authorized_cost_usd=Decimal("0.01"),
-            verified_input_price_per_1m_usd=Decimal("0.05"),
-            verified_output_price_per_1m_usd=Decimal("0.08"),
+            verified_input_price_per_1m_usd=Decimal("0.075"),
+            verified_output_price_per_1m_usd=Decimal("0.30"),
             pricing_source_url=_PRICING_URL,
             pricing_verified_at=_PRICING_AT,
         )
@@ -200,13 +200,13 @@ def test_cloud_policy_forces_local_authorization_off() -> None:
     policy = VerificationPolicy(
         mode=VerificationMode.CLOUD,
         provider=ProviderName.GROQ,
-        model_key="groq/llama-3.1-8b-instant",
+        model_key="groq/openai/gpt-oss-20b",
         cloud_authorized=True,
         local_authorized=True,
         cloud_credential_available=True,
         max_authorized_cost_usd=Decimal("0.01"),
-        verified_input_price_per_1m_usd=Decimal("0.05"),
-        verified_output_price_per_1m_usd=Decimal("0.08"),
+        verified_input_price_per_1m_usd=Decimal("0.075"),
+        verified_output_price_per_1m_usd=Decimal("0.30"),
         pricing_source_url=_PRICING_URL,
         pricing_verified_at=_PRICING_AT,
     )
@@ -248,7 +248,7 @@ def test_cloud_model_dry_run_needs_no_credential() -> None:
     policy = VerificationPolicy(
         mode=VerificationMode.DRY_RUN,
         provider=ProviderName.GROQ,
-        model_key="groq/llama-3.1-8b-instant",
+        model_key="groq/openai/gpt-oss-20b",
         cloud_credential_available=False,
         max_authorized_cost_usd=Decimal("0"),
     )
@@ -262,7 +262,7 @@ def test_cloud_provider_rejected_in_local_mode() -> None:
         VerificationPolicy(
             mode=VerificationMode.LOCAL,
             provider=ProviderName.GROQ,
-            model_key="groq/llama-3.1-8b-instant",
+            model_key="groq/openai/gpt-oss-20b",
             local_authorized=True,
         )
     assert excinfo.value.issues[0].field == "provider"
@@ -280,12 +280,12 @@ def test_non_groq_cloud_provider_is_rejected() -> None:
             VerificationPolicy(
                 mode=VerificationMode.CLOUD,
                 provider=provider,
-                model_key="groq/llama-3.1-8b-instant",
+                model_key="groq/openai/gpt-oss-20b",
                 cloud_authorized=True,
                 cloud_credential_available=True,
                 max_authorized_cost_usd=Decimal("0.01"),
-                verified_input_price_per_1m_usd=Decimal("0.05"),
-                verified_output_price_per_1m_usd=Decimal("0.08"),
+                verified_input_price_per_1m_usd=Decimal("0.075"),
+                verified_output_price_per_1m_usd=Decimal("0.30"),
                 pricing_source_url=_PRICING_URL,
                 pricing_verified_at=_PRICING_AT,
             )
@@ -297,13 +297,13 @@ def test_cloud_resource_policy_is_rejected() -> None:
         VerificationPolicy(
             mode=VerificationMode.CLOUD,
             provider=ProviderName.GROQ,
-            model_key="groq/llama-3.1-8b-instant",
+            model_key="groq/openai/gpt-oss-20b",
             cloud_authorized=True,
             cloud_credential_available=True,
             resource_policy=ResourcePolicy.for_llama3_2(),
             max_authorized_cost_usd=Decimal("0.01"),
-            verified_input_price_per_1m_usd=Decimal("0.05"),
-            verified_output_price_per_1m_usd=Decimal("0.08"),
+            verified_input_price_per_1m_usd=Decimal("0.075"),
+            verified_output_price_per_1m_usd=Decimal("0.30"),
             pricing_source_url=_PRICING_URL,
             pricing_verified_at=_PRICING_AT,
         )

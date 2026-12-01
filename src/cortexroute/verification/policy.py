@@ -25,7 +25,7 @@ ALLOWED_LOCAL_MODELS: frozenset[str] = frozenset(
     }
 )
 ALLOWED_CLOUD_PROVIDERS: frozenset[ProviderName] = frozenset({ProviderName.GROQ})
-ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset({"groq/llama-3.1-8b-instant"})
+ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset({"groq/openai/gpt-oss-20b"})
 
 HARD_MAX_CONTEXT_TOKENS = 4096
 HARD_MAX_OUTPUT_TOKENS = 256
@@ -344,7 +344,7 @@ class VerificationPolicy:
 
     @staticmethod
     def cloud_authorized_for(
-        model_key: str = "groq/llama-3.1-8b-instant",
+        model_key: str = "groq/openai/gpt-oss-20b",
         *,
         max_authorized_cost_usd: Decimal = Decimal("0.01"),
         verified_input_price_per_1m_usd: Decimal | None = None,

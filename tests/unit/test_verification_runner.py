@@ -994,8 +994,8 @@ def _cloud_response() -> NormalizedResponse:
         text="OK",
         identity=ProviderIdentity(
             provider=ProviderName.GROQ,
-            requested_model_id="llama-3.1-8b-instant",
-            served_model_id="llama-3.1-8b-instant",
+            requested_model_id="openai/gpt-oss-20b",
+            served_model_id="openai/gpt-oss-20b",
         ),
         usage=TokenUsage(input_tokens=7, output_tokens=5, total_tokens=12),
         finish_reason=FinishReason.STOP,
@@ -1007,8 +1007,8 @@ def _cloud_response() -> NormalizedResponse:
 def _cloud_policy(**overrides: Any) -> Any:
     kwargs: dict[str, Any] = {
         "cloud_credential_available": True,
-        "verified_input_price_per_1m_usd": Decimal("0.05"),
-        "verified_output_price_per_1m_usd": Decimal("0.08"),
+        "verified_input_price_per_1m_usd": Decimal("0.075"),
+        "verified_output_price_per_1m_usd": Decimal("0.30"),
         "pricing_source_url": _CLOUD_PRICING_URL,
         "pricing_verified_at": _CLOUD_PRICING_AT,
         "max_authorized_cost_usd": Decimal("0.01"),
@@ -1035,7 +1035,7 @@ def _cloud_runner(
 
 
 def test_cloud_policy_allowlist_is_groq_only() -> None:
-    assert ALLOWED_CLOUD_MODELS == {"groq/llama-3.1-8b-instant"}
+    assert ALLOWED_CLOUD_MODELS == {"groq/openai/gpt-oss-20b"}
 
 
 def test_cloud_mode_executes_exactly_once() -> None:
@@ -1097,13 +1097,13 @@ def test_cloud_success_records_estimated_and_actual_cost() -> None:
     assert outcome.invoked is True
     estimate = outcome.record.estimated_max_cost
     assert estimate is not None
-    # upper bound = (512 * 0.05 + 64 * 0.08) / 1M, capped to six decimals
-    assert estimate.amount == Decimal("0.000031")
+    # upper bound = (512 * 0.075 + 64 * 0.30) / 1M, capped to six decimals
+    assert estimate.amount == Decimal("0.000058")
     assert "not a provider billing guarantee" in estimate.basis
     cost = outcome.record.cost
     assert cost is not None
-    # (7 * 0.05 + 5 * 0.08) / 1M, capped to six decimals
-    assert cost.amount == Decimal("0.000001")
+    # (7 * 0.075 + 5 * 0.30) / 1M, capped to six decimals
+    assert cost.amount == Decimal("0.000002")
     assert "not invoiced" in cost.basis
     assert outcome.record.cost_evidence_source is not None
 
@@ -1183,7 +1183,7 @@ def test_cloud_served_model_mismatch_is_failed_real_attempt() -> None:
         update={
             "identity": ProviderIdentity(
                 provider=ProviderName.GROQ,
-                requested_model_id="llama-3.1-8b-instant",
+                requested_model_id="openai/gpt-oss-20b",
                 served_model_id="llama-3.3-70b-versatile",
             )
         }

@@ -119,6 +119,9 @@ class GroqProvider:
             ],
             "temperature": request.temperature,
             "max_completion_tokens": request.max_output_tokens,
+            # GPT-OSS supports variable reasoning effort; use the lowest to
+            # minimize billable reasoning tokens. External tools stay disabled.
+            "reasoning_effort": "low",
         }
         headers = {
             "Accept": "application/json",
