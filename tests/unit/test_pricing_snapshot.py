@@ -98,7 +98,9 @@ def test_unknown_evidence_class_still_loads_but_not_usable(tmp_path: Path) -> No
     base = json.loads(
         (r.files("cortexroute.registry.resources") / "pricing-snapshot.v1.json").read_text()
     )
-    base["entries"][0]["evidence_class"] = "made-up"
+    for e in base["entries"]:
+        if e["model_key"] == "groq/openai/gpt-oss-20b":
+            e["evidence_class"] = "made-up"
     p = tmp_path / "pricing-snapshot.v1.json"
     p.write_text(json.dumps(base))
     snap = load_pricing_snapshot(p)

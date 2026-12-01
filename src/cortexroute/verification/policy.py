@@ -24,8 +24,12 @@ ALLOWED_LOCAL_MODELS: frozenset[str] = frozenset(
         "ollama/qwen3:8b",
     }
 )
-ALLOWED_CLOUD_PROVIDERS: frozenset[ProviderName] = frozenset({ProviderName.GROQ})
-ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset({"groq/openai/gpt-oss-20b"})
+ALLOWED_CLOUD_PROVIDERS: frozenset[ProviderName] = frozenset(
+    {ProviderName.GROQ, ProviderName.GEMINI}
+)
+ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset(
+    {"groq/openai/gpt-oss-20b", "gemini/gemini-3.5-flash-lite"}
+)
 
 HARD_MAX_CONTEXT_TOKENS = 4096
 HARD_MAX_OUTPUT_TOKENS = 256

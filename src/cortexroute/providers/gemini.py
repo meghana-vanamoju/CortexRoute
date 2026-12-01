@@ -76,6 +76,7 @@ class GeminiProvider:
         *,
         client: httpx.AsyncClient | None = None,
         provider_spec: ProviderSpec | None = None,
+        evidence_source: EvidenceSource = EvidenceSource.MOCK_VERIFIED,
     ) -> None:
         if model.provider is not ProviderName.GEMINI:
             self._reject(FailureCode.INVALID_REQUEST)
@@ -83,6 +84,7 @@ class GeminiProvider:
             self._reject(FailureCode.MISSING_CREDENTIAL)
         self._api_key = api_key
         self._model = model
+        self._evidence_source = evidence_source
         self._spec = provider_spec or load_model_registry().get_provider(ProviderName.GEMINI)
         self._managed = create_managed_client(
             self._spec,
@@ -99,7 +101,7 @@ class GeminiProvider:
         return AdapterHealth(
             configured=True,
             invocation_allowed=False,
-            evidence_source=EvidenceSource.MOCK_VERIFIED,
+            evidence_source=self._evidence_source,
         )
 
     def capabilities(self) -> ModelCapabilities:
@@ -120,6 +122,9 @@ class GeminiProvider:
             "generationConfig": {
                 "temperature": request.temperature,
                 "maxOutputTokens": request.max_output_tokens,
+                # Use the lowest supported thinking level to minimize billable
+                # reasoning tokens. External tools/grounding stay disabled.
+                "thinkingConfig": {"thinkingLevel": "minimal"},
             },
         }
         if system_instruction is not None:
@@ -154,7 +159,14 @@ class GeminiProvider:
         usage_data = payload.get("usageMetadata")
         usage_map = usage_data if isinstance(usage_data, dict) else {}
         prompt_tokens = _optional_count(usage_map.get("promptTokenCount"))
-        output_tokens = _optional_count(usage_map.get("candidatesTokenCount"))
+        visible_output_tokens = _optional_count(usage_map.get("candidatesTokenCount"))
+        thinking_tokens = _optional_count(usage_map.get("thoughtsTokenCount"))
+        # Billable output includes thinking tokens; fold them into output_tokens
+        # so cost accounting covers all billable output without double counting.
+        if visible_output_tokens is not None or thinking_tokens is not None:
+            output_tokens = (visible_output_tokens or 0) + (thinking_tokens or 0)
+        else:
+            output_tokens = None
         total_tokens = _optional_count(usage_map.get("totalTokenCount"))
         if total_tokens is None and prompt_tokens is not None and output_tokens is not None:
             total_tokens = prompt_tokens + output_tokens
@@ -163,6 +175,7 @@ class GeminiProvider:
             output_tokens=output_tokens,
             cached_tokens=_cached_tokens(usage_map),
             total_tokens=total_tokens,
+            thinking_tokens=thinking_tokens,
         )
         identity = ProviderIdentity(
             provider=ProviderName.GEMINI,
@@ -186,7 +199,7 @@ class GeminiProvider:
                 usage=usage,
                 finish_reason=_finish_reason(candidate.get("finishReason")),
                 timing=timing,
-                evidence_source=EvidenceSource.MOCK_VERIFIED,
+                evidence_source=self._evidence_source,
                 synthetic_cost=None,
             )
         except ValidationError:

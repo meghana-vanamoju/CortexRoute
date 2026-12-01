@@ -464,6 +464,51 @@
         "https://console.groq.com/docs/models.md",
         "https://console.groq.com/docs/model/openai/gpt-oss-120b.md"
       ]
+    },
+    {
+      "model_key": "gemini/gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "provider_model_id": "gemini-3.5-flash-lite",
+      "model_revision": null,
+      "context_window_tokens": 1048576,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": true,
+        "max_context_tokens": 1048576,
+        "max_output_tokens": 65536,
+        "modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "source_url": "https://ai.google.dev/gemini-api/docs/models",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://ai.google.dev/gemini-api/docs/models",
+        "https://ai.google.dev/gemini-api/docs/pricing"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
     }
   ]
 }

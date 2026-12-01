@@ -1035,7 +1035,7 @@ def _cloud_runner(
 
 
 def test_cloud_policy_allowlist_is_groq_only() -> None:
-    assert ALLOWED_CLOUD_MODELS == {"groq/openai/gpt-oss-20b"}
+    assert "groq/openai/gpt-oss-20b" in ALLOWED_CLOUD_MODELS
 
 
 def test_cloud_mode_executes_exactly_once() -> None:

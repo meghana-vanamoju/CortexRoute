@@ -17,6 +17,7 @@ from typing import Any
 
 from cortexroute.config.settings import Settings
 from cortexroute.domain import EvidenceSource, PolicyRejectionError, ProviderName
+from cortexroute.providers.gemini import GeminiProvider
 from cortexroute.providers.groq import GroqProvider
 from cortexroute.providers.ollama import OllamaProvider
 from cortexroute.registry import load_model_registry, load_pricing_snapshot
@@ -129,7 +130,11 @@ def _policy_from_args(args: argparse.Namespace, settings: Any = None) -> Verific
         resource_policy=resource_policy,
         local_authorized=args.local_authorized,
         cloud_authorized=args.cloud_authorized,
-        cloud_credential_available=settings.groq_api_key is not None,
+        cloud_credential_available=(
+            settings.gemini_api_key is not None
+            if args.provider == "gemini"
+            else settings.groq_api_key is not None
+        ),
         dry_run=args.dry_run or mode is VerificationMode.DRY_RUN,
         synthetic_prompt_id=args.prompt_id,
         timeout_seconds=args.timeout_seconds if args.timeout_seconds is not None else 30.0,
@@ -206,17 +211,32 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                 def model_inspector(selected_model: Any) -> Any:
                     return provider.inspect_model()
             elif policy.mode is VerificationMode.CLOUD:
-                if settings.groq_api_key is None:
-                    raise PolicyRejectionError.single("cloud_credential", "required")
-                provider_spec = registry.get_provider(ProviderName.GROQ)
-                provider = GroqProvider(
-                    model,
-                    settings.groq_api_key,
-                    timeout_seconds=policy.effective_timeout_seconds,
-                    provider_spec=provider_spec,
-                    client=client,
-                    evidence_source=EvidenceSource.PROVIDER_REPORTED,
-                )
+                if model.provider is ProviderName.GROQ:
+                    if settings.groq_api_key is None:
+                        raise PolicyRejectionError.single("cloud_credential", "required")
+                    provider_spec = registry.get_provider(ProviderName.GROQ)
+                    provider = GroqProvider(
+                        model,
+                        settings.groq_api_key,
+                        timeout_seconds=policy.effective_timeout_seconds,
+                        provider_spec=provider_spec,
+                        client=client,
+                        evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                    )
+                elif model.provider is ProviderName.GEMINI:
+                    if settings.gemini_api_key is None:
+                        raise PolicyRejectionError.single("cloud_credential", "required")
+                    provider_spec = registry.get_provider(ProviderName.GEMINI)
+                    provider = GeminiProvider(
+                        model,
+                        settings.gemini_api_key,
+                        timeout_seconds=policy.effective_timeout_seconds,
+                        provider_spec=provider_spec,
+                        client=client,
+                        evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                    )
+                else:
+                    raise PolicyRejectionError.single("provider", "not_allowlisted")
 
                 def adapter_builder(selected_model: Any) -> Any:
                     return provider

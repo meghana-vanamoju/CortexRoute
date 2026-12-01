@@ -114,7 +114,11 @@ def test_documented_v1_generate_content_request_is_exact() -> None:
             {"role": "model", "parts": [{"text": "Synthetic prior answer."}]},
             {"role": "user", "parts": [{"text": PROMPT_MARKER}]},
         ]
-        assert body["generationConfig"] == {"temperature": 0.4, "maxOutputTokens": 96}
+        assert body["generationConfig"] == {
+            "temperature": 0.4,
+            "maxOutputTokens": 96,
+            "thinkingConfig": {"thinkingLevel": "minimal"},
+        }
         return httpx.Response(200, json=_payload())
 
     harness = _harness(handler)
