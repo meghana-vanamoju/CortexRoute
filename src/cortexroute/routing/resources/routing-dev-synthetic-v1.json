@@ -1,0 +1,421 @@
+{
+  "meta": {
+    "schema_version": "1.0",
+    "dataset": "routing-dev-synthetic-v1",
+    "provenance": "synthetic_development_only_rule_derived",
+    "evidence_mode": "simulated",
+    "empirical": false,
+    "labels": [
+      "ollama/llama3.2:latest",
+      "groq/openai/gpt-oss-20b"
+    ],
+    "count": 45
+  },
+  "rows": [
+    {
+      "id": "rt-001",
+      "query_text": "What is the capital of France?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-002",
+      "query_text": "Define photosynthesis.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-003",
+      "query_text": "Who wrote Hamlet?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-004",
+      "query_text": "What color is the sky?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-005",
+      "query_text": "When is New Year?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-006",
+      "query_text": "What is a noun?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-007",
+      "query_text": "Name a mammal.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-008",
+      "query_text": "What is H2O?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-009",
+      "query_text": "Define gravity.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-010",
+      "query_text": "What is CPU?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-011",
+      "query_text": "Hello there",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-012",
+      "query_text": "Summarize: cats sleep a lot.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-013",
+      "query_text": "List two fruits.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-014",
+      "query_text": "What is 2+2?",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-015",
+      "query_text": "Give a short greeting.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "general_knowledge",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-016",
+      "query_text": "Reply with exactly one word: yes.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "instruction_following",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-017",
+      "query_text": "Return JSON {\"ok\":true}",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "instruction_following",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-018",
+      "query_text": "List 3 colors in bullets.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "instruction_following",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-019",
+      "query_text": "Write two sentences about rain.",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "instruction_following",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-020",
+      "query_text": "Format as: Name: <x>",
+      "label_model_key": "ollama/llama3.2:latest",
+      "intent": "instruction_following",
+      "complexity": "simple",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-021",
+      "query_text": "Write a Python function to reverse a string.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-022",
+      "query_text": "Debug this code: def f(x): return x+",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-023",
+      "query_text": "Explain why quicksort is O(n log n) on average.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-024",
+      "query_text": "Solve: 2x+5=17 and explain steps.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-025",
+      "query_text": "Compare REST and GraphQL trade-offs.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-026",
+      "query_text": "Write SQL to find duplicate emails.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-027",
+      "query_text": "Implement binary search in Python.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-028",
+      "query_text": "What is the time complexity of merge sort? Explain.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-029",
+      "query_text": "Translate this to French and preserve tone: Please review the attached report carefully.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-030",
+      "query_text": "Reason step by step: if all A are B and some B are C, what can we conclude?",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-031",
+      "query_text": "Write a regex for email validation.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-032",
+      "query_text": "Create a JSON schema for a user object.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-033",
+      "query_text": "Explain race conditions in multithreading.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-034",
+      "query_text": "Solve integral of x^2 dx.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-035",
+      "query_text": "Write a function that checks palindrome ignoring punctuation.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "programming_debugging",
+      "complexity": "moderate",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-036",
+      "query_text": "Design a short algorithm to detect cycles in a directed graph and explain.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-037",
+      "query_text": "Given a list of logs, write Python code to count errors per hour and explain.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-038",
+      "query_text": "Compare TCP vs UDP for video streaming with trade-offs.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-039",
+      "query_text": "Translate and adapt this paragraph to German preserving formal tone.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-040",
+      "query_text": "Solve: A train leaves City A at 9 AM... with reasoning.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-041",
+      "query_text": "Write a Python function validating nested JSON with constraints.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-042",
+      "query_text": "Explain CAP theorem and give a practical example.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-043",
+      "query_text": "Debug a race condition in async code and propose fix.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-044",
+      "query_text": "Compute compound interest over 5 years and show steps.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    },
+    {
+      "id": "rt-045",
+      "query_text": "Analyze pros/cons of microservices vs monolith.",
+      "label_model_key": "groq/openai/gpt-oss-20b",
+      "intent": "logical_reasoning",
+      "complexity": "complex",
+      "provenance": "synthetic_development_only_rule_derived",
+      "evidence_mode": "simulated"
+    }
+  ]
+}

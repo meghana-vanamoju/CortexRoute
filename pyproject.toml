@@ -14,6 +14,7 @@ dependencies = [
     "pydantic>=2.14,<3",
     "pydantic-settings>=2.16,<3",
     "httpx>=0.29,<1",
+    "scikit-learn>=1.5,<2",
 ]
 
 [project.scripts]
@@ -52,3 +53,7 @@ select = ["E", "F", "I", "UP", "B", "BLE", "RUF"]
 python_version = "3.13"
 files = ["src", "tests"]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["sklearn", "sklearn.*"]
+ignore_missing_imports = true
