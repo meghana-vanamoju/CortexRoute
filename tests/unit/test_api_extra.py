@@ -34,3 +34,11 @@ def test_history_pagination() -> None:
         assert h.status_code == 200
         assert h.json()["limit"] == 1
         assert len(h.json()["items"]) == 1
+
+
+def test_benchmark_artifacts_endpoint() -> None:
+    app = create_app(get_settings())
+    with TestClient(app) as c:
+        r = c.get("/api/v1/benchmarks/artifacts")
+        assert r.status_code == 200
+        assert "items" in r.json()
