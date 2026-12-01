@@ -14,6 +14,7 @@ from cortexroute.domain import (
     EvidenceSource,
     ExecutionRequest,
     FailureCode,
+    FinishReason,
     NormalizedResponse,
     ProviderIdentity,
     ProviderName,
@@ -958,3 +959,292 @@ def test_pinned_digest_mismatch_rejected_before_dispatch() -> None:
     assert outcome.record.failure_code is not None
     assert outcome.record.failure_code.value == "policy_rejection"
     assert outcome.record.diagnostic_reason == "model_digest_mismatch"
+
+
+# --- Phase 3A: controlled Groq cloud inference runner paths ---------------
+
+from datetime import UTC, datetime  # noqa: E402
+from decimal import Decimal  # noqa: E402
+
+from cortexroute.verification.policy import ALLOWED_CLOUD_MODELS  # noqa: E402
+
+_CLOUD_PRICING_URL = "https://groq.com/pricing"
+_CLOUD_PRICING_AT = datetime(2026, 1, 15, tzinfo=UTC)
+
+
+class FakeCloudAdapter(FakeAdapter):
+    """Groq-identity adapter with the same fake transport semantics."""
+
+    @property
+    def provider_name(self) -> str:
+        return ProviderName.GROQ.value
+
+    def health(self) -> Any:
+        from cortexroute.providers.base import AdapterHealth
+
+        return AdapterHealth(
+            configured=self._configured,
+            invocation_allowed=self._invocation_ready,
+            evidence_source=EvidenceSource.MOCK_VERIFIED,
+        )
+
+
+def _cloud_response() -> NormalizedResponse:
+    return NormalizedResponse(
+        text="OK",
+        identity=ProviderIdentity(
+            provider=ProviderName.GROQ,
+            requested_model_id="llama-3.1-8b-instant",
+            served_model_id="llama-3.1-8b-instant",
+        ),
+        usage=TokenUsage(input_tokens=7, output_tokens=5, total_tokens=12),
+        finish_reason=FinishReason.STOP,
+        timing=ProviderTiming(software_duration_ms=1.0),
+        evidence_source=EvidenceSource.MOCK_VERIFIED,
+    )
+
+
+def _cloud_policy(**overrides: Any) -> Any:
+    kwargs: dict[str, Any] = {
+        "cloud_credential_available": True,
+        "verified_input_price_per_1m_usd": Decimal("0.05"),
+        "verified_output_price_per_1m_usd": Decimal("0.08"),
+        "pricing_source_url": _CLOUD_PRICING_URL,
+        "pricing_verified_at": _CLOUD_PRICING_AT,
+        "max_authorized_cost_usd": Decimal("0.01"),
+    }
+    kwargs.update(overrides)
+    return VerificationPolicy.cloud_authorized_for(**kwargs)
+
+
+def _cloud_runner(
+    *,
+    adapter: FakeAdapter | None = None,
+    monitor: FakeMonitor | None = None,
+    lock: FakeLock | None = None,
+    git_info: Any = None,
+) -> Any:
+    active_adapter = adapter or FakeCloudAdapter(response=_cloud_response())
+    return VerificationRunner(
+        load_model_registry(),
+        adapter_builder=lambda model: active_adapter,
+        resource_monitor_factory=lambda policy: monitor or FakeMonitor(),
+        process_lock=lock or FakeLock(),
+        git_info=git_info if git_info is not None else lambda: ("abc123", False),
+    )
+
+
+def test_cloud_policy_allowlist_is_groq_only() -> None:
+    assert ALLOWED_CLOUD_MODELS == {"groq/llama-3.1-8b-instant"}
+
+
+def test_cloud_mode_executes_exactly_once() -> None:
+    adapter = FakeCloudAdapter(response=_cloud_response())
+    lock = FakeLock()
+    runner = _cloud_runner(adapter=adapter, lock=lock)
+    policy = _cloud_policy()
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "success"
+    assert outcome.record.request_count == 1
+    assert adapter.calls == 1
+    assert adapter.closed == 1
+    assert lock.acquired == 1
+    assert lock.released == 1
+    assert outcome.record.execution_authorization == "cloud_authorized"
+    assert outcome.record.cloud_authorized is True
+
+
+def test_cloud_mode_does_not_run_local_inspection_or_resource_monitor() -> None:
+    adapter = FakeCloudAdapter(response=_cloud_response())
+    monitor = FakeMonitor()
+    runner = _cloud_runner(adapter=adapter, monitor=monitor)
+
+    outcome = asyncio.run(runner.run(_cloud_policy()))
+
+    assert outcome.invoked is True
+    # The cloud path never starts a local resource monitor.
+    assert monitor.monitor_calls == 0
+    assert outcome.record.resource_snapshots == ()
+
+
+def test_cloud_mode_request_uses_cloud_bounds() -> None:
+    seen: list[ExecutionRequest] = []
+
+    class RecordingAdapter(FakeCloudAdapter):
+        async def execute(self, request: ExecutionRequest, model: Any) -> NormalizedResponse:
+            seen.append(request)
+            return await super().execute(request, model)
+
+    runner = _cloud_runner(adapter=RecordingAdapter(response=_cloud_response()))
+
+    outcome = asyncio.run(runner.run(_cloud_policy(max_output_tokens=32)))
+
+    assert outcome.invoked is True
+    assert len(seen) == 1
+    assert seen[0].max_output_tokens == 32
+    assert seen[0].context_limit == 131072
+    assert seen[0].messages[0].content == "Reply with exactly: OK"
+
+
+def test_cloud_success_records_estimated_and_actual_cost() -> None:
+    runner = _cloud_runner(adapter=FakeCloudAdapter(response=_cloud_response()))
+
+    outcome = asyncio.run(runner.run(_cloud_policy()))
+
+    assert outcome.invoked is True
+    estimate = outcome.record.estimated_max_cost
+    assert estimate is not None
+    # upper bound = (512 * 0.05 + 64 * 0.08) / 1M, capped to six decimals
+    assert estimate.amount == Decimal("0.000031")
+    assert "not a provider billing guarantee" in estimate.basis
+    cost = outcome.record.cost
+    assert cost is not None
+    # (7 * 0.05 + 5 * 0.08) / 1M, capped to six decimals
+    assert cost.amount == Decimal("0.000001")
+    assert "not invoiced" in cost.basis
+    assert outcome.record.cost_evidence_source is not None
+
+
+def test_cloud_missing_usage_yields_no_post_cost() -> None:
+    response = _cloud_response().model_copy(
+        update={"usage": TokenUsage(input_tokens=None, output_tokens=None, total_tokens=None)}
+    )
+    runner = _cloud_runner(adapter=FakeCloudAdapter(response=response))
+
+    outcome = asyncio.run(runner.run(_cloud_policy()))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status == "success"
+    assert outcome.record.cost is None
+    assert outcome.record.cost_evidence_source is None
+    assert outcome.record.estimated_max_cost is not None
+
+
+def test_cloud_cost_ceiling_rejected_before_dispatch() -> None:
+    adapter = FakeCloudAdapter(response=_cloud_response())
+    runner = _cloud_runner(adapter=adapter)
+
+    ceiling = Decimal("0.000010")
+    outcome = asyncio.run(runner.run(_cloud_policy(max_authorized_cost_usd=ceiling)))
+
+    assert outcome.invoked is False
+    assert adapter.calls == 0
+    assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
+    # The rejected estimate is still recorded so the bound breach is auditable.
+    estimate = outcome.record.estimated_max_cost
+    assert estimate is not None
+    assert estimate.amount > ceiling
+
+
+def test_cloud_overlong_prompt_rejected_before_dispatch() -> None:
+    adapter = FakeCloudAdapter(response=_cloud_response())
+    runner = _cloud_runner(adapter=adapter)
+
+    outcome = asyncio.run(runner.run(_cloud_policy(max_input_characters=4)))
+
+    assert outcome.invoked is False
+    assert adapter.calls == 0
+    assert outcome.record.diagnostic_reason == "out_of_bounds"
+
+
+def test_cloud_missing_credential_rejected_in_runner() -> None:
+    adapter = FakeCloudAdapter(response=_cloud_response())
+    runner = _cloud_runner(adapter=adapter)
+
+    policy = _cloud_policy()
+    object.__setattr__(policy, "cloud_credential_available", False)
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.invoked is False
+    assert adapter.calls == 0
+    assert outcome.record.diagnostic_reason == "required"
+
+
+def test_cloud_provider_mismatch_fails_closed() -> None:
+    # Ollama-identity adapter presented for a cloud invocation.
+    adapter = FakeAdapter(response=_response())
+    runner = _cloud_runner(adapter=adapter)
+
+    outcome = asyncio.run(runner.run(_cloud_policy()))
+
+    # The adapter identity mismatch is rejected before any request is dispatched.
+    assert outcome.invoked is False
+    assert adapter.calls == 0
+    assert outcome.record.diagnostic_reason == "adapter_initialization_failed"
+    assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
+
+
+def test_cloud_served_model_mismatch_is_failed_real_attempt() -> None:
+    response = _cloud_response().model_copy(
+        update={
+            "identity": ProviderIdentity(
+                provider=ProviderName.GROQ,
+                requested_model_id="llama-3.1-8b-instant",
+                served_model_id="llama-3.3-70b-versatile",
+            )
+        }
+    )
+    runner = _cloud_runner(adapter=FakeCloudAdapter(response=response))
+
+    outcome = asyncio.run(runner.run(_cloud_policy()))
+
+    assert outcome.invoked is True
+    assert outcome.record.evidence_classification is EvidenceClassification.FAILED_REAL_ATTEMPT
+    assert outcome.record.diagnostic_reason == "served_model_mismatch"
+
+
+def test_cloud_timeout_is_failed_real_attempt_and_cleans_up() -> None:
+    adapter = FakeCloudAdapter(response=_cloud_response(), delay=5.0)
+    runner = _cloud_runner(adapter=adapter)
+
+    outcome = asyncio.run(runner.run(_cloud_policy(timeout_seconds=0.05)))
+
+    assert outcome.invoked is True
+    assert outcome.record.execution_status != "success"
+    assert outcome.record.evidence_classification is EvidenceClassification.FAILED_REAL_ATTEMPT
+    assert outcome.record.diagnostic_reason == "verification_timeout"
+    assert adapter.closed == 1
+
+
+def test_cloud_provider_error_is_failed_real_attempt() -> None:
+    error = ProviderInvocationError(
+        build_error(FailureCode.RATE_LIMITING, evidence_source=EvidenceSource.PROVIDER_REPORTED)
+    )
+    adapter = FakeCloudAdapter(response=_cloud_response(), error=error)
+    runner = _cloud_runner(adapter=adapter)
+
+    outcome = asyncio.run(runner.run(_cloud_policy()))
+
+    assert outcome.invoked is True
+    assert outcome.record.failure_code is FailureCode.RATE_LIMITING
+    assert outcome.record.evidence_classification is EvidenceClassification.FAILED_REAL_ATTEMPT
+
+
+def test_cloud_authorization_label_is_not_authorized_without_flag() -> None:
+    runner = _cloud_runner()
+    policy = _cloud_policy()
+    object.__setattr__(policy, "cloud_authorized", False)
+
+    outcome = asyncio.run(runner.run(policy))
+
+    assert outcome.record.execution_authorization == "not_authorized"
+    assert outcome.record.evidence_classification is EvidenceClassification.NOT_EXECUTED
+
+
+def test_simulation_label_and_dry_run_label() -> None:
+    runner = _cloud_runner()
+    sim = asyncio.run(runner.run(VerificationPolicy.simulation()))
+    assert sim.record.execution_authorization == "simulation"
+
+    dry = asyncio.run(runner.run(VerificationPolicy.dry_run_for()))
+    assert dry.record.execution_authorization == "dry_run"
+
+
+def test_local_authorization_label_unchanged() -> None:
+    runner = _runner()
+    outcome = asyncio.run(runner.run(_policy()))
+    assert outcome.record.execution_authorization == "local_authorized"
