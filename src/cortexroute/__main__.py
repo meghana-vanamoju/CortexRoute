@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import sys
 from collections.abc import Sequence
 
 import uvicorn
@@ -32,13 +33,19 @@ def resolve_bind(settings: Settings) -> tuple[str, int]:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    raw = list(argv) if argv is not None else sys.argv[1:]
+    if raw and raw[0] == "route":
+        from cortexroute.routing.demo import main as demo_main
+
+        raise SystemExit(demo_main(raw[1:]))
+
     parser = argparse.ArgumentParser(prog="cortexroute")
     parser.add_argument(
         "--check",
         action="store_true",
         help="Validate settings and print the bind address without starting a server.",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw)
 
     settings = get_settings()
     host, port = resolve_bind(settings)
