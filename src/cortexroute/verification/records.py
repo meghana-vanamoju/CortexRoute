@@ -49,6 +49,11 @@ class EvidenceClassification(StrEnum):
     PROVIDER_REPORTED = "provider-reported"
 
 
+ExecutionAuthorization = Literal[
+    "simulation", "dry_run", "local_authorized", "cloud_authorized", "not_authorized"
+]
+
+
 class ResourceSnapshot(BaseModel):
     """A point-in-time resource observation."""
 
@@ -112,8 +117,12 @@ class VerificationRecord(BaseModel):
     reported_served_model_id: str | None = None
     model_digest: str | None = None
     model_revision: str | None = None
-    execution_authorization: Literal["simulation", "dry_run", "local_authorized"]
+    execution_authorization: ExecutionAuthorization
     synthetic_prompt_id: str
+    cloud_authorized: bool = False
+    pricing_source_url: str | None = None
+    pricing_verified_at: datetime | None = None
+    estimated_max_cost: CostEstimate | None = None
     execution_status: Literal["success", "failure", "dry_run", "not_executed"]
     request_count: int = Field(ge=1, le=1)
     adapter_invoked: bool = False

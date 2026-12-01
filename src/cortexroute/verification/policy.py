@@ -1,14 +1,18 @@
 """Invocation-scoped authorization and resource policy for controlled verification.
 
-Phase 1 keeps simulation and dry-run as the default. Local execution requires an
-explicit invocation-scoped authorization object; credentials and environment
-variables never authorize execution by themselves. Cloud execution is
-unconditionally blocked in Phase 1.
+Simulation and dry-run remain the default. Local execution requires an explicit
+invocation-scoped authorization object; credentials and environment variables
+never authorize execution by themselves. Cloud execution (Phase 3A) is limited
+to the Groq provider and one allowlisted model, requires an invocation-scoped
+``cloud_authorized`` flag plus a credential, trusted pricing, and an explicit
+cost ceiling; every other provider and model stays blocked.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
 from enum import StrEnum
 
 from cortexroute.domain import PolicyRejectionError, ProviderName
@@ -20,6 +24,8 @@ ALLOWED_LOCAL_MODELS: frozenset[str] = frozenset(
         "ollama/qwen3:8b",
     }
 )
+ALLOWED_CLOUD_PROVIDERS: frozenset[ProviderName] = frozenset({ProviderName.GROQ})
+ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset({"groq/llama-3.1-8b-instant"})
 
 HARD_MAX_CONTEXT_TOKENS = 4096
 HARD_MAX_OUTPUT_TOKENS = 256
@@ -38,6 +44,7 @@ class VerificationMode(StrEnum):
     SIMULATION = "simulation"
     DRY_RUN = "dry_run"
     LOCAL = "local"
+    CLOUD = "cloud"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,58 +129,168 @@ class VerificationPolicy:
     mode: VerificationMode
     provider: ProviderName
     model_key: str
-    resource_policy: ResourcePolicy
+    resource_policy: ResourcePolicy | None = None
     local_authorized: bool = False
+    cloud_authorized: bool = False
+    cloud_credential_available: bool = False
     dry_run: bool = False
     request_count: int = 1
     synthetic_prompt_id: str = "exact-ok"
     expected_model_digest: str | None = None
+    timeout_seconds: float = 30.0
+    max_output_tokens: int = 64
+    max_input_characters: int = 512
+    max_authorized_cost_usd: Decimal = Decimal("0")
+    verified_input_price_per_1m_usd: Decimal | None = None
+    verified_output_price_per_1m_usd: Decimal | None = None
+    pricing_source_url: str | None = None
+    pricing_verified_at: datetime | None = None
     _validated: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if self.provider not in ALLOWED_LOCAL_PROVIDERS:
-            raise PolicyRejectionError.single("provider", "not_allowlisted")
-        if self.model_key not in ALLOWED_LOCAL_MODELS:
-            raise PolicyRejectionError.single("model_key", "not_allowlisted")
-        if self.resource_policy.model_key != self.model_key:
-            raise PolicyRejectionError.single("resource_policy", "model_mismatch")
         if self.request_count != 1:
             raise PolicyRejectionError.single("request_count", "must_be_one")
         if self.synthetic_prompt_id != "exact-ok":
             raise PolicyRejectionError.single("synthetic_prompt_id", "not_allowlisted")
-        if self.provider is ProviderName.OLLAMA and self.model_key not in ALLOWED_LOCAL_MODELS:
-            raise PolicyRejectionError.single("model_key", "not_allowlisted")
-        if self.mode is VerificationMode.LOCAL and not self.local_authorized:
-            raise PolicyRejectionError.single("local_authorization", "required")
-        if self.mode is VerificationMode.DRY_RUN:
-            object.__setattr__(self, "dry_run", True)
+        if self.max_authorized_cost_usd < 0:
+            raise PolicyRejectionError.single("max_authorized_cost_usd", "out_of_bounds")
+
         if self.mode is VerificationMode.SIMULATION:
+            # Simulation never executes; authorization flags cannot survive it.
             object.__setattr__(self, "local_authorized", False)
+            object.__setattr__(self, "cloud_authorized", False)
             object.__setattr__(self, "dry_run", False)
+        elif self.mode is VerificationMode.DRY_RUN:
+            object.__setattr__(self, "dry_run", True)
+            object.__setattr__(self, "cloud_authorized", False)
+        elif self.mode is VerificationMode.LOCAL:
+            object.__setattr__(self, "cloud_authorized", False)
+            if not self.local_authorized:
+                raise PolicyRejectionError.single("local_authorization", "required")
+        elif self.mode is VerificationMode.CLOUD:
+            object.__setattr__(self, "local_authorized", False)
+            if not self.cloud_authorized:
+                raise PolicyRejectionError.single("cloud_authorization", "required")
+            self._check_cloud_bounds()
+            if not self.cloud_credential_available:
+                raise PolicyRejectionError.single("cloud_credential", "required")
+            self._check_pricing()
+        else:
+            raise PolicyRejectionError.single("mode", "unsupported")
+
+        self._check_provider_model()
+
+    def _check_cloud_bounds(self) -> None:
+        """Cloud-specific hard bounds: one request, <=30s, 512 chars, 64 tokens."""
+
+        if not 0 < self.timeout_seconds <= 30:
+            raise PolicyRejectionError.single("timeout_seconds", "out_of_bounds")
+        if not 1 <= self.max_output_tokens <= 64:
+            raise PolicyRejectionError.single("max_output_tokens", "out_of_bounds")
+        if not 1 <= self.max_input_characters <= 512:
+            raise PolicyRejectionError.single("max_input_characters", "out_of_bounds")
+        if self.max_authorized_cost_usd <= 0:
+            raise PolicyRejectionError.single("max_authorized_cost_usd", "must_be_positive")
+
+    def _check_pricing(self) -> None:
+        """Trusted pricing must be present, well-formed, and not stale."""
+
+        if (
+            self.verified_input_price_per_1m_usd is None
+            or self.verified_output_price_per_1m_usd is None
+            or self.pricing_source_url is None
+            or self.pricing_verified_at is None
+        ):
+            raise PolicyRejectionError.single("pricing", "unverified")
+        if self.verified_input_price_per_1m_usd < 0 or self.verified_output_price_per_1m_usd < 0:
+            raise PolicyRejectionError.single("pricing", "invalid")
+        if self.pricing_source_url is None or not self.pricing_source_url.strip():
+            raise PolicyRejectionError.single("pricing_source_url", "invalid")
+        if self.pricing_verified_at.tzinfo is None:
+            raise PolicyRejectionError.single("pricing_verified_at", "invalid")
+        if self.pricing_verified_at > datetime.now(UTC):
+            raise PolicyRejectionError.single("pricing_verified_at", "future")
+
+    def _check_provider_model(self) -> None:
+        """Provider/model pair must be allowlisted for this mode, with a matching policy."""
+
+        local_ok = (
+            self.provider in ALLOWED_LOCAL_PROVIDERS and self.model_key in ALLOWED_LOCAL_MODELS
+        )
+        cloud_ok = (
+            self.provider in ALLOWED_CLOUD_PROVIDERS and self.model_key in ALLOWED_CLOUD_MODELS
+        )
+        if self.mode is VerificationMode.CLOUD:
+            if not cloud_ok:
+                field = "model_key" if self.provider in ALLOWED_CLOUD_PROVIDERS else "provider"
+                raise PolicyRejectionError.single(field, "not_allowlisted")
+            if self.resource_policy is not None:
+                raise PolicyRejectionError.single("resource_policy", "not_applicable")
+            return
+        if self.mode is VerificationMode.LOCAL:
+            # Real local execution only ever runs a locally allowlisted model.
+            if not local_ok:
+                field = "model_key" if self.provider in ALLOWED_LOCAL_PROVIDERS else "provider"
+                raise PolicyRejectionError.single(field, "not_allowlisted")
+        elif not (local_ok or cloud_ok):
+            field = "model_key" if self.provider in ALLOWED_LOCAL_PROVIDERS else "provider"
+            raise PolicyRejectionError.single(field, "not_allowlisted")
+        if self.resource_policy is None:
+            if local_ok:
+                raise PolicyRejectionError.single("resource_policy", "model_mismatch")
+        elif self.resource_policy.model_key != self.model_key:
+            raise PolicyRejectionError.single("resource_policy", "model_mismatch")
+
+    @property
+    def effective_timeout_seconds(self) -> float:
+        """Timeout actually enforced for this invocation."""
+
+        if self.mode is VerificationMode.LOCAL and self.resource_policy is not None:
+            return self.resource_policy.timeout_seconds
+        return self.timeout_seconds
+
+    @property
+    def effective_output_limit(self) -> int:
+        """Completion-token ceiling enforced on the response for this invocation."""
+
+        if self.mode is VerificationMode.LOCAL and self.resource_policy is not None:
+            return self.resource_policy.output_limit
+        return self.max_output_tokens
 
     @property
     def executes(self) -> bool:
         """Whether this invocation is permitted to perform real inference."""
 
-        return self.mode is VerificationMode.LOCAL and self.local_authorized and not self.dry_run
-
-    @property
-    def cloud_blocked(self) -> bool:
-        return True
+        if self.mode is VerificationMode.LOCAL:
+            return self.local_authorized and not self.dry_run
+        if self.mode is VerificationMode.CLOUD:
+            return self.cloud_authorized and not self.dry_run
+        return False
 
     def validate(self) -> None:
         """Repeat invariant checks for callers that receive a constructed object."""
 
-        if self.provider in {
-            ProviderName.GROQ,
-            ProviderName.GEMINI,
-            ProviderName.OPENROUTER,
-        }:
-            raise PolicyRejectionError.single("provider", "cloud_blocked_phase_1")
-        if self.mode is VerificationMode.LOCAL and not self.local_authorized:
-            raise PolicyRejectionError.single("local_authorization", "required")
         if self.request_count != 1:
             raise PolicyRejectionError.single("request_count", "must_be_one")
+        if self.synthetic_prompt_id != "exact-ok":
+            raise PolicyRejectionError.single("synthetic_prompt_id", "not_allowlisted")
+        if self.mode is VerificationMode.SIMULATION:
+            pass
+        elif self.mode is VerificationMode.DRY_RUN:
+            pass
+        elif self.mode is VerificationMode.LOCAL:
+            if not self.local_authorized:
+                raise PolicyRejectionError.single("local_authorization", "required")
+        elif self.mode is VerificationMode.CLOUD:
+            if not self.cloud_authorized:
+                raise PolicyRejectionError.single("cloud_authorization", "required")
+            self._check_cloud_bounds()
+            if not self.cloud_credential_available:
+                raise PolicyRejectionError.single("cloud_credential", "required")
+            self._check_pricing()
+        else:
+            raise PolicyRejectionError.single("mode", "unsupported")
+        self._check_provider_model()
 
     @staticmethod
     def simulation() -> VerificationPolicy:
@@ -223,4 +340,36 @@ class VerificationPolicy:
             local_authorized=True,
             dry_run=False,
             expected_model_digest=expected_model_digest,
+        )
+
+    @staticmethod
+    def cloud_authorized_for(
+        model_key: str = "groq/llama-3.1-8b-instant",
+        *,
+        max_authorized_cost_usd: Decimal = Decimal("0.01"),
+        verified_input_price_per_1m_usd: Decimal | None = None,
+        verified_output_price_per_1m_usd: Decimal | None = None,
+        pricing_source_url: str | None = None,
+        pricing_verified_at: datetime | None = None,
+        cloud_credential_available: bool = False,
+        timeout_seconds: float = 30.0,
+        max_output_tokens: int = 64,
+        max_input_characters: int = 512,
+    ) -> VerificationPolicy:
+        return VerificationPolicy(
+            mode=VerificationMode.CLOUD,
+            provider=ProviderName.GROQ,
+            model_key=model_key,
+            resource_policy=None,
+            cloud_authorized=True,
+            cloud_credential_available=cloud_credential_available,
+            dry_run=False,
+            timeout_seconds=timeout_seconds,
+            max_output_tokens=max_output_tokens,
+            max_input_characters=max_input_characters,
+            max_authorized_cost_usd=max_authorized_cost_usd,
+            verified_input_price_per_1m_usd=verified_input_price_per_1m_usd,
+            verified_output_price_per_1m_usd=verified_output_price_per_1m_usd,
+            pricing_source_url=pricing_source_url,
+            pricing_verified_at=pricing_verified_at,
         )

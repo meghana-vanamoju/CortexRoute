@@ -1,6 +1,8 @@
 """Controlled verification infrastructure for Stage 3B Phase 1."""
 
 from cortexroute.verification.policy import (
+    ALLOWED_CLOUD_MODELS,
+    ALLOWED_CLOUD_PROVIDERS,
     ALLOWED_LOCAL_MODELS,
     ALLOWED_LOCAL_PROVIDERS,
     ResourcePolicy,
@@ -18,6 +20,8 @@ from cortexroute.verification.records import (
 from cortexroute.verification.runner import VerificationRunner
 
 __all__ = [
+    "ALLOWED_CLOUD_MODELS",
+    "ALLOWED_CLOUD_PROVIDERS",
     "ALLOWED_LOCAL_MODELS",
     "ALLOWED_LOCAL_PROVIDERS",
     "EvidenceClassification",

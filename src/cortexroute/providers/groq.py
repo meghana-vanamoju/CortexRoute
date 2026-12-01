@@ -74,6 +74,7 @@ class GroqProvider:
         *,
         client: httpx.AsyncClient | None = None,
         provider_spec: ProviderSpec | None = None,
+        evidence_source: EvidenceSource = EvidenceSource.MOCK_VERIFIED,
     ) -> None:
         if model.provider is not ProviderName.GROQ:
             self._reject(FailureCode.INVALID_REQUEST)
@@ -81,6 +82,7 @@ class GroqProvider:
             self._reject(FailureCode.MISSING_CREDENTIAL)
         self._api_key = api_key
         self._model = model
+        self._evidence_source = evidence_source
         self._spec = provider_spec or load_model_registry().get_provider(ProviderName.GROQ)
         self._managed = create_managed_client(
             self._spec,
@@ -165,7 +167,7 @@ class GroqProvider:
                 usage=usage,
                 finish_reason=_finish_reason(payload.get("choices")),
                 timing=timing,
-                evidence_source=EvidenceSource.MOCK_VERIFIED,
+                evidence_source=self._evidence_source,
                 synthetic_cost=None,
             )
         except ValidationError:

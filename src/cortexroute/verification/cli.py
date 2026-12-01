@@ -10,18 +10,23 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from cortexroute.domain import EvidenceSource, ProviderName
+from cortexroute.config.settings import Settings
+from cortexroute.domain import EvidenceSource, PolicyRejectionError, ProviderName
+from cortexroute.providers.groq import GroqProvider
 from cortexroute.providers.ollama import OllamaProvider
-from cortexroute.registry import load_model_registry
+from cortexroute.registry import load_model_registry, load_pricing_snapshot
 from cortexroute.verification import (
     VerificationMode,
     VerificationPolicy,
     VerificationRunner,
 )
 from cortexroute.verification.policy import (
+    ALLOWED_LOCAL_MODELS,
     ResourcePolicy,
 )
 from cortexroute.verification.records import VerificationRecord
@@ -33,12 +38,17 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="python -m cortexroute.verification.cli",
         description="Controlled, invocation-scoped provider verification.",
     )
-    parser.add_argument("--mode", choices=("simulation", "dry-run", "local"), default="simulation")
+    parser.add_argument(
+        "--mode", choices=("simulation", "dry-run", "local", "cloud"), default="simulation"
+    )
     parser.add_argument("--dry-run", action="store_true", help="Validate without executing.")
     parser.add_argument("--provider", default="ollama", help="Provider to verify.")
     parser.add_argument("--model", default="ollama/llama3.2:latest", help="Registry model key.")
     parser.add_argument(
         "--local-authorized", action="store_true", help="Authorize this invocation only."
+    )
+    parser.add_argument(
+        "--cloud-authorized", action="store_true", help="Authorize this cloud invocation only."
     )
     parser.add_argument("--resource-policy", choices=("llama3.2", "qwen3"))
     parser.add_argument("--timeout-seconds", type=float)
@@ -46,12 +56,23 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-context-tokens", type=int)
     parser.add_argument("--min-available-ram-mib", type=int)
     parser.add_argument("--max-swap-growth-mib", type=int)
+    parser.add_argument("--max-authorized-cost-usd", type=Decimal)
+    parser.add_argument(
+        "--pricing-snapshot",
+        type=Path,
+        default=None,
+        help="Trusted versioned pricing snapshot (packaged default if omitted).",
+    )
+    parser.add_argument("--max-input-characters", type=int)
     parser.add_argument("--prompt-id", choices=("exact-ok",), default="exact-ok")
     parser.add_argument("--record-output", type=Path)
     return parser
 
 
-def _resource_policy(args: argparse.Namespace) -> ResourcePolicy:
+def _resource_policy(args: argparse.Namespace) -> ResourcePolicy | None:
+    if args.mode == "cloud" or args.model not in ALLOWED_LOCAL_MODELS:
+        # Cloud (and unknown) models carry no local resource policy.
+        return None
     model_key = args.model
     if args.resource_policy == "qwen3" or model_key == "ollama/qwen3:8b":
         factory = ResourcePolicy.for_qwen3
@@ -72,20 +93,57 @@ def _resource_policy(args: argparse.Namespace) -> ResourcePolicy:
     return factory(**kwargs)
 
 
-def _policy_from_args(args: argparse.Namespace) -> VerificationPolicy:
+def _policy_from_args(args: argparse.Namespace, settings: Any = None) -> VerificationPolicy:
+    if settings is None:
+        settings = Settings()
     if args.dry_run or args.mode == "dry-run":
         mode = VerificationMode.DRY_RUN
+    elif args.mode == "cloud":
+        mode = VerificationMode.CLOUD
     else:
         mode = VerificationMode(args.mode)
+    if args.cloud_authorized and mode is not VerificationMode.CLOUD:
+        raise PolicyRejectionError.single("cloud_authorization", "not_applicable")
     resource_policy = _resource_policy(args)
+
+    verified_input_price: Decimal | None = None
+    verified_output_price: Decimal | None = None
+    pricing_source_url: str | None = None
+    pricing_verified_at: datetime | None = None
+    if mode is VerificationMode.CLOUD:
+        # Pricing must come from the trusted versioned snapshot, never from
+        # CLI arguments (arbitrary prices are not permitted).
+        snapshot = load_pricing_snapshot(args.pricing_snapshot)
+        entry = snapshot.get(args.provider, args.model)
+        if entry is None or not snapshot.is_usable(entry):
+            raise PolicyRejectionError.single("pricing", "unverified")
+        verified_input_price = entry.input_price_per_1m_usd
+        verified_output_price = entry.output_price_per_1m_usd
+        pricing_source_url = entry.source_url
+        pricing_verified_at = datetime.combine(entry.verified_at, datetime.min.time(), tzinfo=UTC)
+
     return VerificationPolicy(
         mode=mode,
         provider=ProviderName(args.provider),
         model_key=args.model,
         resource_policy=resource_policy,
         local_authorized=args.local_authorized,
+        cloud_authorized=args.cloud_authorized,
+        cloud_credential_available=settings.groq_api_key is not None,
         dry_run=args.dry_run or mode is VerificationMode.DRY_RUN,
         synthetic_prompt_id=args.prompt_id,
+        timeout_seconds=args.timeout_seconds if args.timeout_seconds is not None else 30.0,
+        max_output_tokens=args.max_output_tokens if args.max_output_tokens is not None else 64,
+        max_input_characters=args.max_input_characters
+        if args.max_input_characters is not None
+        else 512,
+        max_authorized_cost_usd=args.max_authorized_cost_usd
+        if args.max_authorized_cost_usd is not None
+        else Decimal("0"),
+        verified_input_price_per_1m_usd=verified_input_price,
+        verified_output_price_per_1m_usd=verified_output_price,
+        pricing_source_url=pricing_source_url,
+        pricing_verified_at=pricing_verified_at,
     )
 
 
@@ -119,8 +177,9 @@ def _print_summary(record: VerificationRecord, invoked: bool = False) -> None:
 
 
 async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
+    settings = Settings()
     try:
-        policy = _policy_from_args(args)
+        policy = _policy_from_args(args, settings)
     except Exception as exc:  # noqa: BLE001 - CLI failures are sanitized
         print(f"verification_error={type(exc).__name__}")
         return 1
@@ -131,20 +190,36 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
     if policy.executes:
         try:
             model = registry.get_model(policy.model_key)
-            provider_spec = registry.get_provider(ProviderName.OLLAMA)
-            provider = OllamaProvider(
-                model,
-                timeout_seconds=policy.resource_policy.timeout_seconds,
-                provider_spec=provider_spec,
-                client=client,
-                evidence_source=EvidenceSource.PROVIDER_REPORTED,
-            )
+            if policy.mode is VerificationMode.LOCAL:
+                provider_spec = registry.get_provider(ProviderName.OLLAMA)
+                provider: Any = OllamaProvider(
+                    model,
+                    timeout_seconds=policy.effective_timeout_seconds,
+                    provider_spec=provider_spec,
+                    client=client,
+                    evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                )
 
-            def adapter_builder(selected_model: Any) -> Any:
-                return provider
+                def adapter_builder(selected_model: Any) -> Any:
+                    return provider
 
-            def model_inspector(selected_model: Any) -> Any:
-                return provider.inspect_model()
+                def model_inspector(selected_model: Any) -> Any:
+                    return provider.inspect_model()
+            elif policy.mode is VerificationMode.CLOUD:
+                if settings.groq_api_key is None:
+                    raise PolicyRejectionError.single("cloud_credential", "required")
+                provider_spec = registry.get_provider(ProviderName.GROQ)
+                provider = GroqProvider(
+                    model,
+                    settings.groq_api_key,
+                    timeout_seconds=policy.effective_timeout_seconds,
+                    provider_spec=provider_spec,
+                    client=client,
+                    evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                )
+
+                def adapter_builder(selected_model: Any) -> Any:
+                    return provider
         except Exception as exc:  # noqa: BLE001 - CLI failures are sanitized
             print(f"verification_error={type(exc).__name__}")
             return 1

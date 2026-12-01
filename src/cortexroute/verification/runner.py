@@ -16,11 +16,14 @@ import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
 from cortexroute.domain import (
     ConversationMessage,
+    CostEstimate,
     EvidenceSource,
     ExecutionRequest,
     FailureCode,
@@ -47,6 +50,7 @@ from cortexroute.verification.policy import (
 )
 from cortexroute.verification.records import (
     EvidenceClassification,
+    ExecutionAuthorization,
     OllamaModelInspection,
     ResourceFailureMeasurements,
     ResourceSnapshot,
@@ -55,6 +59,36 @@ from cortexroute.verification.records import (
 )
 
 _SYNTHETIC_PROMPT = "Reply with exactly: OK"
+
+# Request-context metadata for the cloud path. The Groq adapter never transmits
+# this value; it only satisfies the ExecutionRequest schema (upper bound 131072).
+CLOUD_CONTEXT_TOKENS = 131072
+
+
+def _authorization_label(policy: VerificationPolicy) -> ExecutionAuthorization:
+    """Record label for how (or whether) this invocation was authorized."""
+
+    if policy.executes:
+        if policy.mode is VerificationMode.CLOUD:
+            return "cloud_authorized"
+        return "local_authorized"
+    if policy.mode is VerificationMode.SIMULATION:
+        return "simulation"
+    if policy.dry_run or policy.mode is VerificationMode.DRY_RUN:
+        return "dry_run"
+    return "not_authorized"
+
+
+def _cost_basis(text: str) -> str:
+    """CostEstimate.basis is schema-capped at 120 characters."""
+
+    return text if len(text) <= 120 else text[:117] + "..."
+
+
+def _cost_amount(value: Decimal) -> Decimal:
+    """CostEstimate.amount is schema-capped at six decimal places."""
+
+    return value.quantize(Decimal("0.000001"))
 
 
 class ResourcePressureError(PolicyRejectionError):
@@ -233,7 +267,16 @@ class VerificationRunner:
         if not policy.executes:
             return self._not_executed(policy)
 
-        if self._adapter_builder is None or self._model_inspector is None:
+        if self._adapter_builder is None:
+            error = PolicyRejectionError.single("verification_dependencies", "required")
+            return self._failure(
+                policy,
+                error,
+                invoked=False,
+                samples=(),
+                diagnostic_reason="verification_dependencies_missing",
+            )
+        if policy.mode is VerificationMode.LOCAL and self._model_inspector is None:
             error = PolicyRejectionError.single("verification_dependencies", "required")
             return self._failure(
                 policy,
@@ -246,7 +289,7 @@ class VerificationRunner:
         lock = self._process_lock if self._process_lock is not None else FileProcessLock()
         try:
             with lock.acquire():
-                return await self._execute_local(policy)
+                return await self._execute_authorized(policy)
         except VerificationLockError as exc:
             return self._failure(
                 policy,
@@ -256,7 +299,7 @@ class VerificationRunner:
                 diagnostic_reason="verification_lock_busy",
             )
 
-    async def _execute_local(self, policy: VerificationPolicy) -> VerificationOutcome:
+    async def _execute_authorized(self, policy: VerificationPolicy) -> VerificationOutcome:
         started = self._clock()
         samples: list[ResourceSnapshot] = []
         invoked = False
@@ -265,6 +308,9 @@ class VerificationRunner:
         diagnostic_reason: str | None = None
         resource_measurements: ResourceFailureMeasurements | None = None
         adapter: ProviderAdapter | None = None
+        monitor: ResourceMonitor | None = None
+        inspection: Any = None
+        estimated_max_cost: CostEstimate | None = None
         monitor_task: asyncio.Task[Any] | None = None
         stop_event = asyncio.Event()
 
@@ -273,48 +319,102 @@ class VerificationRunner:
             if model.provider is not policy.provider:
                 raise PolicyRejectionError.single("model_provider", "mismatch")
 
-            if self._resource_monitor_factory is None:
-                monitor: ResourceMonitor = LinuxProcResourceMonitor(policy.resource_policy)
-            else:
-                monitor = self._resource_monitor_factory(policy.resource_policy)
-            try:
-                baseline = monitor.sample()
-            except Exception as exc:
-                raise ResourcePressureError.single("resources", "unavailable") from exc
-            samples.append(baseline)
+            if policy.mode is VerificationMode.LOCAL:
+                assert policy.resource_policy is not None
+                if self._resource_monitor_factory is None:
+                    monitor = LinuxProcResourceMonitor(policy.resource_policy)
+                else:
+                    monitor = self._resource_monitor_factory(policy.resource_policy)
+                try:
+                    baseline = monitor.sample()
+                except Exception as exc:
+                    raise ResourcePressureError.single("resources", "unavailable") from exc
+                samples.append(baseline)
 
-            if self._model_inspector is None:
-                raise PolicyRejectionError.single("model_inspector", "required")
-            inspection_result = self._model_inspector(model)
-            if hasattr(inspection_result, "__await__"):
-                inspection = await inspection_result
-            else:
-                inspection = inspection_result
-            if not isinstance(inspection, OllamaModelInspection):
-                raise PolicyRejectionError.single("model_inspection", "invalid")
-            if inspection.loaded_models and any(
-                name != model.provider_model_id for name in inspection.loaded_models
-            ):
-                raise PolicyRejectionError.single("loaded_models", "unrelated_models_loaded")
-            if policy.expected_model_digest is not None:
-                if inspection.digest is None:
-                    raise PolicyRejectionError.single("model_digest", "missing")
-                if inspection.digest != policy.expected_model_digest:
-                    raise PolicyRejectionError.single("model_digest", "mismatch")
-            if (
-                model.model_revision is not None
-                and inspection.digest is not None
-                and inspection.digest != model.model_revision
-            ):
-                raise PolicyRejectionError.single("model_digest", "revision_mismatch")
+                if self._model_inspector is None:
+                    raise PolicyRejectionError.single("model_inspector", "required")
+                inspection_result = self._model_inspector(model)
+                if hasattr(inspection_result, "__await__"):
+                    inspection = await inspection_result
+                else:
+                    inspection = inspection_result
+                if not isinstance(inspection, OllamaModelInspection):
+                    raise PolicyRejectionError.single("model_inspection", "invalid")
+                if inspection.loaded_models and any(
+                    name != model.provider_model_id for name in inspection.loaded_models
+                ):
+                    raise PolicyRejectionError.single("loaded_models", "unrelated_models_loaded")
+                if policy.expected_model_digest is not None:
+                    if inspection.digest is None:
+                        raise PolicyRejectionError.single("model_digest", "missing")
+                    if inspection.digest != policy.expected_model_digest:
+                        raise PolicyRejectionError.single("model_digest", "mismatch")
+                if (
+                    model.model_revision is not None
+                    and inspection.digest is not None
+                    and inspection.digest != model.model_revision
+                ):
+                    raise PolicyRejectionError.single("model_digest", "revision_mismatch")
+            elif policy.mode is VerificationMode.CLOUD:
+                if not policy.cloud_credential_available:
+                    raise PolicyRejectionError.single("cloud_credential", "required")
+                if (
+                    policy.verified_input_price_per_1m_usd is None
+                    or policy.verified_output_price_per_1m_usd is None
+                    or policy.pricing_source_url is None
+                    or policy.pricing_verified_at is None
+                ):
+                    raise PolicyRejectionError.single("pricing", "unverified")
+                if policy.pricing_verified_at > datetime.now(UTC):
+                    raise PolicyRejectionError.single("pricing_verified_at", "future")
+                assert policy.pricing_verified_at is not None
+                if len(_SYNTHETIC_PROMPT) > policy.max_input_characters:
+                    raise PolicyRejectionError.single("max_input_characters", "out_of_bounds")
+                estimated_max_cost = CostEstimate(
+                    amount=_cost_amount(
+                        (
+                            Decimal(policy.max_input_characters)
+                            * policy.verified_input_price_per_1m_usd
+                            + Decimal(policy.max_output_tokens)
+                            * policy.verified_output_price_per_1m_usd
+                        )
+                        / Decimal(1_000_000)
+                    ),
+                    source="estimated",
+                    basis=_cost_basis(
+                        "upper bound; not a provider billing guarantee; "
+                        f"{policy.verified_input_price_per_1m_usd}/1M in + "
+                        f"{policy.verified_output_price_per_1m_usd}/1M out; verified "
+                        f"{policy.pricing_verified_at.date().isoformat()}"
+                    ),
+                )
+                if estimated_max_cost.amount > policy.max_authorized_cost_usd:
+                    raise PolicyRejectionError.single("cost", "limit_exceeded")
 
             adapter = self._adapter_builder(model) if self._adapter_builder is not None else None
-            if adapter is None or adapter.provider_name != ProviderName.OLLAMA.value:
+            if adapter is None:
+                raise PolicyRejectionError.single("adapter", "not_available")
+            if (
+                policy.mode is VerificationMode.LOCAL
+                and adapter.provider_name != ProviderName.OLLAMA.value
+            ):
+                raise PolicyRejectionError.single("adapter", "not_available")
+            if (
+                policy.mode is VerificationMode.CLOUD
+                and adapter.provider_name != ProviderName.GROQ.value
+            ):
                 raise PolicyRejectionError.single("adapter", "not_available")
             adapter_health = adapter.health()
             if not adapter_health.configured:
                 raise PolicyRejectionError.single("adapter_health", "not_configured")
 
+            if policy.mode is VerificationMode.LOCAL:
+                assert policy.resource_policy is not None
+                request_max_output_tokens = policy.resource_policy.output_limit
+                request_context_limit = policy.resource_policy.context_limit
+            else:
+                request_max_output_tokens = policy.max_output_tokens
+                request_context_limit = CLOUD_CONTEXT_TOKENS
             request = ExecutionRequest(
                 request_id=f"verify-{uuid.uuid4().hex}",
                 model_key=policy.model_key,
@@ -325,50 +425,95 @@ class VerificationRunner:
                     ),
                 ),
                 temperature=0.0,
-                max_output_tokens=policy.resource_policy.output_limit,
-                context_limit=policy.resource_policy.context_limit,
+                max_output_tokens=request_max_output_tokens,
+                context_limit=request_context_limit,
                 evidence_source=EvidenceSource.UNVERIFIED,
             )
 
-            async def monitor_wrapper() -> None:
-                await monitor.monitor(baseline, stop_event)
+            if monitor is not None:
 
-            monitor_task = asyncio.create_task(monitor_wrapper())
+                async def monitor_wrapper() -> None:
+                    assert monitor is not None
+                    await monitor.monitor(baseline, stop_event)
+
+                monitor_task = asyncio.create_task(monitor_wrapper())
             adapter_task = asyncio.create_task(adapter.execute(request, model))
             invoked = True
 
+            tasks = {adapter_task}
+            if monitor_task is not None:
+                tasks.add(monitor_task)
             try:
                 done, pending = await asyncio.wait(
-                    {adapter_task, monitor_task},
-                    timeout=policy.resource_policy.timeout_seconds,
+                    tasks,
+                    timeout=policy.effective_timeout_seconds,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             except TimeoutError:
                 adapter_task.cancel()
-                monitor_task.cancel()
-                await asyncio.gather(adapter_task, monitor_task, return_exceptions=True)
+                if monitor_task is not None:
+                    monitor_task.cancel()
+                gathered = [monitor_task] if monitor_task is not None else []
+                await asyncio.gather(adapter_task, *gathered, return_exceptions=True)
                 raise
 
             if not done:
                 adapter_task.cancel()
-                monitor_task.cancel()
-                await asyncio.gather(adapter_task, monitor_task, return_exceptions=True)
+                if monitor_task is not None:
+                    monitor_task.cancel()
+                gathered = [monitor_task] if monitor_task is not None else []
+                await asyncio.gather(adapter_task, *gathered, return_exceptions=True)
                 raise TimeoutError()
 
-            if monitor_task in done:
+            if monitor_task is not None and monitor_task in done:
                 adapter_task.cancel()
                 await asyncio.gather(adapter_task, return_exceptions=True)
                 monitor_task.result()
             if adapter_task in done and not adapter_task.cancelled():
-                stop_event.set()
-                monitor_task.cancel()
-                await asyncio.gather(monitor_task, return_exceptions=True)
+                if monitor is not None:
+                    stop_event.set()
+                if monitor_task is not None:
+                    monitor_task.cancel()
+                    await asyncio.gather(monitor_task, return_exceptions=True)
                 response = adapter_task.result()
                 self._validate_response(policy, model, response)
+                if (
+                    policy.mode is VerificationMode.CLOUD
+                    and policy.verified_input_price_per_1m_usd is not None
+                    and policy.verified_output_price_per_1m_usd is not None
+                    and policy.pricing_verified_at is not None
+                    and response.usage.input_tokens is not None
+                    and response.usage.output_tokens is not None
+                ):
+                    # Post-execution cost derived from observed usage priced at
+                    # the trusted snapshot. It is not a provider invoice.
+                    actual_cost = (
+                        Decimal(response.usage.input_tokens)
+                        * policy.verified_input_price_per_1m_usd
+                        + Decimal(response.usage.output_tokens)
+                        * policy.verified_output_price_per_1m_usd
+                    ) / Decimal(1_000_000)
+                    response = response.model_copy(
+                        update={
+                            "synthetic_cost": CostEstimate(
+                                amount=_cost_amount(actual_cost),
+                                source="estimated",
+                                basis=_cost_basis(
+                                    "usage x verified price; "
+                                    f"{policy.verified_input_price_per_1m_usd}/1M in + "
+                                    f"{policy.verified_output_price_per_1m_usd}/1M out; "
+                                    "verified "
+                                    f"{policy.pricing_verified_at.date().isoformat()}; "
+                                    "not invoiced"
+                                ),
+                            )
+                        }
+                    )
 
             try:
-                post_sample = monitor.sample()
-                samples.append(post_sample)
+                if monitor is not None:
+                    post_sample = monitor.sample()
+                    samples.append(post_sample)
             except Exception as exc:
                 raise ResourcePressureError.single("resources", "unavailable") from exc
 
@@ -394,7 +539,7 @@ class VerificationRunner:
                 sanitize_exception_code(exc), evidence_source=EvidenceSource.MOCK_VERIFIED
             )
             resource_measurements = self._resource_failure_measurements(
-                policy, monitor if "monitor" in locals() else None, samples, diagnostic_reason
+                policy, monitor, samples, diagnostic_reason
             )
         finally:
             stop_event.set()
@@ -415,14 +560,18 @@ class VerificationRunner:
             classification = self._classify(
                 policy, response, invoked, adapter.health().evidence_source
             )
-        elif policy.mode is VerificationMode.LOCAL:
+        elif policy.mode in {VerificationMode.LOCAL, VerificationMode.CLOUD}:
             classification = (
                 EvidenceClassification.FAILED_REAL_ATTEMPT
                 if invoked
                 else EvidenceClassification.NOT_EXECUTED
             )
         else:
-            classification = EvidenceClassification.SIMULATED
+            classification = (
+                EvidenceClassification.SIMULATED
+                if policy.mode is VerificationMode.SIMULATION
+                else EvidenceClassification.NOT_EXECUTED
+            )
         record = VerificationRecord(
             verification_run_id=f"verify-{uuid.uuid4().hex}",
             timestamp_utc=utc_now(),
@@ -440,7 +589,7 @@ class VerificationRunner:
             if "inspection" in locals() and isinstance(inspection, OllamaModelInspection)
             else None,
             model_revision=model.model_revision if "model" in locals() else None,
-            execution_authorization="local_authorized" if policy.executes else "dry_run",
+            execution_authorization=_authorization_label(policy),
             synthetic_prompt_id=policy.synthetic_prompt_id,
             execution_status="success" if response is not None and error is None else "failure",
             request_count=policy.request_count,
@@ -450,6 +599,10 @@ class VerificationRunner:
             successful_inference=response is not None and error is None,
             diagnostic_reason=diagnostic_reason,
             resource_failure_measurements=resource_measurements,
+            cloud_authorized=policy.cloud_authorized,
+            pricing_source_url=policy.pricing_source_url,
+            pricing_verified_at=policy.pricing_verified_at,
+            estimated_max_cost=estimated_max_cost,
             usage=response.usage if response is not None else TokenUsage(),
             finish_reason=response.finish_reason if response is not None else None,
             end_to_end_latency_ms=elapsed_ms if response is not None else None,
@@ -489,7 +642,7 @@ class VerificationRunner:
             reported_served_model_id=None,
             model_digest=None,
             model_revision=model.model_revision if model is not None else None,
-            execution_authorization="dry_run" if policy.dry_run else "simulation",
+            execution_authorization=_authorization_label(policy),
             synthetic_prompt_id=policy.synthetic_prompt_id,
             execution_status="dry_run" if policy.dry_run else "not_executed",
             request_count=policy.request_count,
@@ -498,6 +651,10 @@ class VerificationRunner:
             response_received=False,
             successful_inference=False,
             diagnostic_reason=None,
+            cloud_authorized=policy.cloud_authorized,
+            pricing_source_url=policy.pricing_source_url,
+            pricing_verified_at=policy.pricing_verified_at,
+            estimated_max_cost=None,
             usage=TokenUsage(),
             finish_reason=None,
             end_to_end_latency_ms=None,
@@ -553,7 +710,7 @@ class VerificationRunner:
             reported_served_model_id=None,
             model_digest=None,
             model_revision=model.model_revision if model is not None else None,
-            execution_authorization="local_authorized" if policy.executes else "dry_run",
+            execution_authorization=_authorization_label(policy),
             synthetic_prompt_id=policy.synthetic_prompt_id,
             execution_status="failure",
             request_count=policy.request_count,
@@ -565,6 +722,10 @@ class VerificationRunner:
             if diagnostic_reason is not None
             else self._diagnostic_reason(policy, error),
             resource_failure_measurements=resource_measurements,
+            cloud_authorized=policy.cloud_authorized,
+            pricing_source_url=policy.pricing_source_url,
+            pricing_verified_at=policy.pricing_verified_at,
+            estimated_max_cost=None,
             usage=TokenUsage(),
             finish_reason=None,
             end_to_end_latency_ms=None,
@@ -573,11 +734,13 @@ class VerificationRunner:
             cost=None,
             cost_evidence_source=None,
             failure_code=normalized_error.code,
-            evidence_classification=EvidenceClassification.FAILED_REAL_ATTEMPT
-            if policy.mode is VerificationMode.LOCAL and invoked
-            else EvidenceClassification.NOT_EXECUTED
-            if policy.mode is VerificationMode.LOCAL
-            else EvidenceClassification.SIMULATED,
+            evidence_classification=(
+                EvidenceClassification.FAILED_REAL_ATTEMPT
+                if policy.mode in {VerificationMode.LOCAL, VerificationMode.CLOUD} and invoked
+                else EvidenceClassification.NOT_EXECUTED
+                if policy.mode in {VerificationMode.LOCAL, VerificationMode.CLOUD}
+                else EvidenceClassification.SIMULATED
+            ),
         )
         return VerificationOutcome(record=record, invoked=invoked)
 
@@ -600,7 +763,7 @@ class VerificationRunner:
                 )
             )
         output_tokens = response.usage.output_tokens
-        if output_tokens is not None and output_tokens > policy.resource_policy.output_limit:
+        if output_tokens is not None and output_tokens > policy.effective_output_limit:
             raise PolicyRejectionError.single("output_tokens", "ceiling_exceeded")
 
     @staticmethod
@@ -753,10 +916,16 @@ class VerificationRunner:
             maximum_swap_growth_mib=maximum_growth // (1024**2)
             if maximum_growth is not None
             else None,
-            configured_min_available_ram_mib=policy.resource_policy.min_available_ram_bytes
-            // (1024**2),
-            configured_max_swap_growth_mib=policy.resource_policy.max_swap_growth_bytes
-            // (1024**2),
+            configured_min_available_ram_mib=(
+                policy.resource_policy.min_available_ram_bytes // (1024**2)
+                if policy.resource_policy is not None
+                else 0
+            ),
+            configured_max_swap_growth_mib=(
+                policy.resource_policy.max_swap_growth_bytes // (1024**2)
+                if policy.resource_policy is not None
+                else 0
+            ),
             diagnostic_reason=diagnostic_reason,
         )
 
