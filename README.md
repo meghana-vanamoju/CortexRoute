@@ -70,6 +70,24 @@ Research integrity rule: no result, citation, novelty claim, comparison, or impr
 
 ---
 
+## Current MVP quick start (Stages 9–11, simulation-only)
+
+> **Simulation default.** No real provider requests, no API keys, no paid inference, no model downloads required.
+
+```bash
+uv sync --locked --all-extras --dev
+
+# Terminal 1 - FastAPI backend (http://127.0.0.1:8000, docs at /docs)
+uv run uvicorn cortexroute.api.app:create_app --factory --host 127.0.0.1 --port 8000
+
+# Terminal 2 - Streamlit dashboard (http://127.0.0.1:8501)
+uv run streamlit run src/cortexroute/dashboard/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Convenience scripts: `./scripts/start_backend.sh`, `./scripts/start_dashboard.sh`.
+
+Runtime SQLite DB (gitignored): `data/runtime/cortexroute.db`.
+
 ## 1. Project overview
 
 CortexRoute is a research-driven platform for selecting suitable AI models for incoming queries. Instead of treating model choice as a fixed configuration or a simple API wrapper, the project studies how routing decisions can be informed by:
