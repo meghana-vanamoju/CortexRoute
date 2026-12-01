@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "snapshot_version": "v1",
+  "generated_at": "2026-12-01",
+  "max_age_days": 90,
+  "entries": [
+    {
+      "provider": "groq",
+      "model_key": "groq/llama-3.1-8b-instant",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": null,
+      "output_price_per_1m_usd": null,
+      "price_status": "not-publicly-listed",
+      "source_url": "https://console.groq.com/docs/models",
+      "verified_at": "2026-12-01",
+      "evidence_class": "documentation-verified",
+      "notes": "Official Groq docs (console.groq.com/docs/models, verified 2026-12-01) list this model as Enterprise with 'Contact Sales' for both price and developer-plan rate limits. The model is deprecated for free and developer-tier usage as of 2026-08-16 (console.groq.com/docs/deprecations). No public per-token price is published; account entitlement and pricing require an enterprise committed-spend contract. Cloud inference is therefore fail-closed on pricing until a trusted entry with a verified price is committed (e.g. from an official enterprise quote or account billing dashboard)."
+    }
+  ]
+}
