@@ -25,10 +25,14 @@ ALLOWED_LOCAL_MODELS: frozenset[str] = frozenset(
     }
 )
 ALLOWED_CLOUD_PROVIDERS: frozenset[ProviderName] = frozenset(
-    {ProviderName.GROQ, ProviderName.GEMINI}
+    {ProviderName.GROQ, ProviderName.GEMINI, ProviderName.OPENROUTER}
 )
 ALLOWED_CLOUD_MODELS: frozenset[str] = frozenset(
-    {"groq/openai/gpt-oss-20b", "gemini/gemini-3.5-flash-lite"}
+    {
+        "groq/openai/gpt-oss-20b",
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/google/gemma-4-26b-a4b-it:free",
+    }
 )
 
 HARD_MAX_CONTEXT_TOKENS = 4096

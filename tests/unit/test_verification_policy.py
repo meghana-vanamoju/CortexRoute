@@ -169,12 +169,17 @@ def _cloud_policy(**overrides: object) -> VerificationPolicy:
 
 
 def test_cloud_allowlists_are_exact() -> None:
-    assert ALLOWED_CLOUD_PROVIDERS == {ProviderName.GROQ, ProviderName.GEMINI}
+    assert ALLOWED_CLOUD_PROVIDERS == {
+        ProviderName.GROQ,
+        ProviderName.GEMINI,
+        ProviderName.OPENROUTER,
+    }
     assert ALLOWED_CLOUD_MODELS == {
         "groq/openai/gpt-oss-20b",
         "gemini/gemini-3.5-flash-lite",
+        "openrouter/google/gemma-4-26b-a4b-it:free",
     }
-    assert ALLOWED_CLOUD_PROVIDERS == {ProviderName.GROQ, ProviderName.GEMINI}
+
 
 
 def test_cloud_policy_requires_invocation_authorization() -> None:
@@ -279,7 +284,7 @@ def test_unlisted_cloud_model_is_rejected() -> None:
 
 
 def test_non_groq_cloud_provider_is_rejected() -> None:
-    for provider in (ProviderName.OPENROUTER,):
+    for provider in (ProviderName.OLLAMA, ProviderName.SIMULATION):
         with pytest.raises(PolicyRejectionError) as excinfo:
             VerificationPolicy(
                 mode=VerificationMode.CLOUD,

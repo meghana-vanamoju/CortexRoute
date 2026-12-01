@@ -5,6 +5,19 @@
   "max_age_days": 90,
   "entries": [
     {
+      "provider": "openrouter",
+      "model_key": "openrouter/google/gemma-4-26b-a4b-it:free",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": "0",
+      "output_price_per_1m_usd": "0",
+      "price_status": "published-zero",
+      "source_url": "https://openrouter.ai/api/v1/models",
+      "verified_at": "2026-12-01",
+      "evidence_class": "documentation-verified",
+      "notes": "Official OpenRouter catalog: google/gemma-4-26b-a4b-it:free prompt=0 completion=0 (single upstream Google AI Studio, allow_fallbacks disabled)."
+    },
+    {
       "provider": "gemini",
       "model_key": "gemini/gemini-3.5-flash-lite",
       "currency": "USD",

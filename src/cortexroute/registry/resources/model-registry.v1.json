@@ -509,6 +509,48 @@
       "retrieved_at": "2026-11-29",
       "last_verified_at": "2026-11-29",
       "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "openrouter/google/gemma-4-26b-a4b-it:free",
+      "provider": "openrouter",
+      "provider_model_id": "google/gemma-4-26b-a4b-it:free",
+      "model_revision": null,
+      "context_window_tokens": 262144,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": true,
+        "max_context_tokens": 262144,
+        "max_output_tokens": 65536,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://openrouter.ai/api/v1/models",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://openrouter.ai/api/v1/models",
+        "https://openrouter.ai/api/v1/models/google/gemma-4-26b-a4b-it:free/endpoints"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
     }
   ]
 }

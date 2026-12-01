@@ -20,6 +20,7 @@ from cortexroute.domain import EvidenceSource, PolicyRejectionError, ProviderNam
 from cortexroute.providers.gemini import GeminiProvider
 from cortexroute.providers.groq import GroqProvider
 from cortexroute.providers.ollama import OllamaProvider
+from cortexroute.providers.openrouter import OpenRouterProvider
 from cortexroute.registry import load_model_registry, load_pricing_snapshot
 from cortexroute.verification import (
     VerificationMode,
@@ -131,7 +132,9 @@ def _policy_from_args(args: argparse.Namespace, settings: Any = None) -> Verific
         local_authorized=args.local_authorized,
         cloud_authorized=args.cloud_authorized,
         cloud_credential_available=(
-            settings.gemini_api_key is not None
+            settings.openrouter_api_key is not None
+            if args.provider == "openrouter"
+            else settings.gemini_api_key is not None
             if args.provider == "gemini"
             else settings.groq_api_key is not None
         ),
@@ -234,6 +237,17 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                         provider_spec=provider_spec,
                         client=client,
                         evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                    )
+                elif model.provider is ProviderName.OPENROUTER:
+                    if settings.openrouter_api_key is None:
+                        raise PolicyRejectionError.single("cloud_credential", "required")
+                    provider_spec = registry.get_provider(ProviderName.OPENROUTER)
+                    provider = OpenRouterProvider(
+                        model,
+                        settings.openrouter_api_key,
+                        timeout_seconds=policy.effective_timeout_seconds,
+                        provider_spec=provider_spec,
+                        client=client,
                     )
                 else:
                     raise PolicyRejectionError.single("provider", "not_allowlisted")

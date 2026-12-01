@@ -44,7 +44,7 @@ def test_packaged_registry_loads_without_cwd_dependency(tmp_path: Path, monkeypa
     assert registry.schema_version == "1.0"
     assert registry.registry_version == "v1"
     assert registry.provider_metadata_version == "v1"
-    assert len(registry.models) == 12
+    assert len(registry.models) == 13
     assert len(registry.providers) == 5
 
 
