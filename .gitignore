@@ -127,6 +127,7 @@ data/raw/**
 data/downloads/**
 data/external/downloaded/**
 data/cache/**
+data/runtime/**
 
 evidence/raw/**
 evidence/private/**
