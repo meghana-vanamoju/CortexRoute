@@ -2,7 +2,7 @@
 
 > **Document type:** Master engineering blueprint. This README is not an academic report, literature review, or experimental results paper.
 >
-> **Current stage:** `[Implemented]` Stage 0 repository initialization, Stage 1 requirements/technical feasibility, and Stage 2 project foundation. Stage 3 onward is `[Not Started]` and is not authorized.
+> **Current stage:** `[Implemented]` Stage 0 repository initialization, Stage 1 requirements/technical feasibility, Stage 2 project foundation, and Stage 3A/3B verification infrastructure. Stage 3B real-inference evidence is limited to successful local Ollama Llama 3.2 and Groq GPT-OSS 20B verification observations; OpenRouter had a failed real attempt (rate-limited), Gemini remains deferred on thinking-token cost bounds, and Qwen 3 8B remains deferred on hardware resource constraints. No further real inference is authorized; Stage 4 is not started.
 >
 > **Repository state:** Stage 0 files and Stage 1 records are committed. Stage 2 contains the isolated locked environment, typed configuration, structured logging, minimal FastAPI foundation, quality checks, and CI workflow. Findings are recorded in [docs/feasibility/README.md](docs/feasibility/README.md), [docs/decisions/README.md](docs/decisions/README.md), and [docs/development/README.md](docs/development/README.md). No `.env` was created, no dataset or model was downloaded, no credential was configured, and no inference was executed.
 
@@ -1118,7 +1118,7 @@ Stage 0 initialization files are committed; Stage 1 feasibility records are comm
 
 Dependency corrections applied while retaining Stage 0–17 numbering:
 
-- Stage 3 now includes basic provider execution, response normalization, and minimal telemetry.
+- Stage 3 includes provider execution, response normalization, telemetry, and controlled verification infrastructure. Real-inference evidence is limited to the documented verification observations; it is not complete across all providers/models.
 - Stage 4 now includes the quality protocol, pilot benchmark harness, evidence collection, and experiment-driven suitability labeling.
 - Stage 7 trains and validates ML classifiers using appropriate experimental evidence from earlier stages.
 - Stage 8 calibrates multi-objective routing using training and validation evidence only.
@@ -1155,7 +1155,7 @@ Dependency corrections applied while retaining Stage 0–17 numbering:
 - **Acceptance criteria:** The mock-only test suite runs without network access or credentials; only simulation execution is accepted; no provider, model, dataset, persistence, dashboard, or inference component was added.
 - **Deferred:** Provider adapters, model registry, shared domain schemas, seed application, persistence, dashboard, offline replay, live execution, ML training, and benchmarking remain `[Not Started]`.
 
-### Stage 3 — Model registry and provider integrations
+### Stage 3 — Model registry and provider integrations `[Implemented/In Progress - controlled verification]`
 
 - **Objectives:** Establish provider-neutral model metadata and basic execution capability.
 - **Implementation tasks:** Implement registry schema, provider adapter interface, mock provider, normalized response schema, failure taxonomy, basic provider execution, and minimal telemetry collection.
@@ -1452,4 +1452,4 @@ Current status after Stage 2 project foundation:
 - `[Not Started]` Offline replay and live execution.
 - `[Not Started]` Academic report and presentation.
 
-There are no measured inference results, trained models, downloaded datasets, downloaded weights, configured credentials, or validated research findings at this time. Stage 2 dependency pins are locked for the foundation only. Cloud credentials and entitlement, dataset licensing, provider privacy and pricing decisions, and AI-assisted work permissions remain `[Pending Decision]` or `[Pending Verification]`. Stage 3 requires explicit approval.
+There are no trained models, downloaded datasets, downloaded weights, configured credentials in the repository, or validated research findings at this time. Stage 3B produced limited controlled verification observations: successful local Ollama `llama3.2:latest` and Groq `openai/gpt-oss-20b` inference-verified smoke checks, one failed real OpenRouter Gemma 4 attempt (rate-limited, `failed-real-attempt`), and deferred Gemini/Qwen paths. These are verification observations, not formal research benchmarks. Stage 4 dataset engineering and pilot evidence collection remain `[Not Started]` and require separate approval.
