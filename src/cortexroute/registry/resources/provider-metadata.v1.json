@@ -45,7 +45,7 @@
       "requires_credential": true,
       "allowed_hosts": ["generativelanguage.googleapis.com"],
       "allowed_ports": [443],
-      "allowed_path_prefixes": ["/v1/models/"]
+      "allowed_path_prefixes": ["/v1/models/", "/v1beta/models/"]
     },
     {
       "provider": "openrouter",

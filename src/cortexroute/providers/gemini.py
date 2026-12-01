@@ -122,18 +122,19 @@ class GeminiProvider:
             "generationConfig": {
                 "temperature": request.temperature,
                 "maxOutputTokens": request.max_output_tokens,
-                # Use the lowest supported thinking level to minimize billable
-                # reasoning tokens. External tools/grounding stay disabled.
-                "thinkingConfig": {"thinkingLevel": "minimal"},
             },
         }
+        # Apply thinking configuration only to models that document support.
+        model_id = model.provider_model_id
+        if "gemini-3" in model_id or "gemini-2.5" in model_id:
+            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "minimal"}
         if system_instruction is not None:
             body["system_instruction"] = system_instruction
         headers = {
             "Accept": "application/json",
             "x-goog-api-key": self._api_key.get_secret_value(),
         }
-        path = f"v1/models/{model_id}:generateContent"
+        path = f"v1beta/models/{model_id}:generateContent"
         response = await self._managed.request("POST", path, json_body=body, headers=headers)
         if response.status_code >= 400:
             self._reject_response(response)

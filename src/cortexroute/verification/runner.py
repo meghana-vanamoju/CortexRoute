@@ -376,6 +376,11 @@ class VerificationRunner:
                 assert policy.pricing_verified_at is not None
                 if len(_SYNTHETIC_PROMPT) > policy.max_input_characters:
                     raise PolicyRejectionError.single("max_input_characters", "out_of_bounds")
+                # Gemini thinking tokens are billed in addition to visible output
+                # and cannot be upper-bounded from public documentation; fail
+                # closed rather than present an unverifiable bound.
+                if policy.provider is ProviderName.GEMINI:
+                    raise PolicyRejectionError.single("cost", "thinking_bound_unestablished")
                 estimated_max_cost = CostEstimate(
                     amount=_cost_amount(
                         (

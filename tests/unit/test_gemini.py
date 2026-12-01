@@ -101,7 +101,7 @@ def test_documented_v1_generate_content_request_is_exact() -> None:
         assert request.method == "POST"
         assert (
             str(request.url)
-            == "https://generativelanguage.googleapis.com/v1/models/gemini-4-carbon:generateContent"
+            == "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent"
         )
         assert request.url.query == b""
         assert request.headers.get("x-goog-api-key") == SYNTHETIC_KEY
@@ -114,11 +114,7 @@ def test_documented_v1_generate_content_request_is_exact() -> None:
             {"role": "model", "parts": [{"text": "Synthetic prior answer."}]},
             {"role": "user", "parts": [{"text": PROMPT_MARKER}]},
         ]
-        assert body["generationConfig"] == {
-            "temperature": 0.4,
-            "maxOutputTokens": 96,
-            "thinkingConfig": {"thinkingLevel": "minimal"},
-        }
+        assert body["generationConfig"] == {"temperature": 0.4, "maxOutputTokens": 96}
         return httpx.Response(200, json=_payload())
 
     harness = _harness(handler)
