@@ -11,5 +11,9 @@
     "Compare REST and GraphQL trade-offs for a mobile app",
     "Explain why quicksort is O(n log n) on average",
     "Summarize the benefits of unit testing in software engineering"
+  ],
+  "fixed_models": [
+    "ollama/llama3.2:latest",
+    "groq/openai/gpt-oss-20b"
   ]
 }
