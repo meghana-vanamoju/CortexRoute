@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -313,6 +314,16 @@ def page_benchmarks() -> None:
     if not err and results.get("items"):
         st.markdown("### Previous benchmark runs")
         st.json(results["items"][:5])
+    arts, aerr = safe_call(api.benchmark_artifacts)
+    if not aerr and arts.get("items"):
+        st.markdown("### Benchmark artifacts (sanitized)")
+        af = pd.DataFrame(arts["items"])
+        st.dataframe(af, use_container_width=True, hide_index=True)
+        sel = st.selectbox("Download artifact", [i["file"] for i in arts["items"]])
+        if sel:
+            art, derr = safe_call(api.benchmark_artifact, sel)
+            if not derr and art:
+                st.download_button("Download JSON", data=json.dumps(art, indent=2), file_name=sel, mime="application/json")
 
 
 def page_analytics() -> None:
@@ -378,6 +389,17 @@ def page_analytics() -> None:
                 ),
                 use_container_width=True,
             )
+    st.markdown("#### Latest benchmark artifact")
+    arts, aerr = safe_call(api.benchmark_artifacts)
+    if not aerr and arts.get("items"):
+        art, derr = safe_call(api.benchmark_artifact, arts["items"][0]["file"])
+        if not derr and art:
+            ss = art.get("strategy_summaries", {})
+            if ss:
+                bdf = pd.DataFrame([{"strategy": k, **{kk: vv for kk, vv in v.items() if not isinstance(vv, dict)}} for k,v in ss.items()])
+                st.dataframe(bdf, use_container_width=True, hide_index=True)
+    else:
+        st.info("No benchmark artifacts found.")
 
 
 def page_history() -> None:
