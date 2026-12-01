@@ -264,8 +264,8 @@ def test_authorized_openrouter_uses_production_wiring_and_one_request(
     assert record["estimated_max_cost"]["source"] == "estimated"
     assert record["cost"]["amount"] == "0.000000"
     assert record["cost"]["source"] == "estimated"
-    assert record["cost_evidence_source"] == "provider-reported"
-    assert record["evidence_classification"] == "inference-verified"
+    assert record["cost_evidence_source"] == "estimated"
+    assert record["evidence_classification"] == "mock-verified"
     assert synthetic_key not in text
     assert synthetic_key not in json.dumps(record)
     assert "Reply with exactly: OK" not in text

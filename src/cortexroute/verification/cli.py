@@ -159,6 +159,19 @@ def _policy_from_args(args: argparse.Namespace, settings: Any = None) -> Verific
     )
 
 
+def _execution_evidence_source(client: Any | None) -> EvidenceSource:
+    """Return the evidence source implied by the CLI execution wiring.
+
+    An injected HTTPX client is the offline test seam. It must never be
+    described as provider-reported, even when it exercises the exact
+    production adapter-construction path.
+    """
+
+    if client is not None:
+        return EvidenceSource.MOCK_VERIFIED
+    return EvidenceSource.PROVIDER_REPORTED
+
+
 def _write_record(path: Path, record: VerificationRecord) -> None:
     if path.exists():
         raise FileExistsError(f"record already exists: {path}")
@@ -190,6 +203,7 @@ def _print_summary(record: VerificationRecord, invoked: bool = False) -> None:
 
 async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
     settings = Settings()
+    execution_evidence_source = _execution_evidence_source(client)
     try:
         policy = _policy_from_args(args, settings)
     except Exception as exc:  # noqa: BLE001 - CLI failures are sanitized
@@ -209,7 +223,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                     timeout_seconds=policy.effective_timeout_seconds,
                     provider_spec=provider_spec,
                     client=client,
-                    evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                    evidence_source=execution_evidence_source,
                 )
 
                 def adapter_builder(selected_model: Any) -> Any:
@@ -228,7 +242,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                         timeout_seconds=policy.effective_timeout_seconds,
                         provider_spec=provider_spec,
                         client=client,
-                        evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                        evidence_source=execution_evidence_source,
                     )
                 elif model.provider is ProviderName.GEMINI:
                     if settings.gemini_api_key is None:
@@ -240,7 +254,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                         timeout_seconds=policy.effective_timeout_seconds,
                         provider_spec=provider_spec,
                         client=client,
-                        evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                        evidence_source=execution_evidence_source,
                     )
                 elif model.provider is ProviderName.OPENROUTER:
                     if settings.openrouter_api_key is None:
@@ -254,7 +268,7 @@ async def _run(args: argparse.Namespace, *, client: Any = None) -> int:
                         client=client,
                         pinned_provider=GOOGLE_AI_STUDIO_PROVIDER_SLUG,
                         expected_provider_name=GOOGLE_AI_STUDIO_PROVIDER_NAME,
-                        evidence_source=EvidenceSource.PROVIDER_REPORTED,
+                        evidence_source=execution_evidence_source,
                     )
                 else:
                     raise PolicyRejectionError.single("provider", "not_allowlisted")

@@ -1248,3 +1248,223 @@ def test_local_authorization_label_unchanged() -> None:
     runner = _runner()
     outcome = asyncio.run(runner.run(_policy()))
     assert outcome.record.execution_authorization == "local_authorized"
+
+
+def test_prompt_compliance_recorded_for_exact_ok_success() -> None:
+    runner = _runner(adapter=FakeAdapter(response=_response().model_copy(update={"text": "OK"})))
+    outcome = asyncio.run(runner.run(_policy()))
+    assert outcome.record.prompt_compliance is True
+
+
+def test_prompt_compliance_false_when_text_differs() -> None:
+    runner = _runner(adapter=FakeAdapter(response=_response().model_copy(update={"text": "Okay"})))
+    outcome = asyncio.run(runner.run(_policy()))
+    assert outcome.record.prompt_compliance is False
+
+
+def test_not_executed_records_no_dispatch() -> None:
+    outcome = asyncio.run(_runner().run(VerificationPolicy.dry_run_for()))
+    assert outcome.record.adapter_invoked is False
+    assert outcome.record.http_request_dispatched is False
+    assert outcome.record.response_received is False
+
+
+def test_http_error_response_records_status_and_received() -> None:
+    error = ProviderInvocationError(
+        build_error(
+            FailureCode.RATE_LIMITING,
+            status_code=429,
+            evidence_source=EvidenceSource.PROVIDER_REPORTED,
+        )
+    )
+    outcome = asyncio.run(_runner(adapter=FakeAdapter(error=error)).run(_policy()))
+    assert outcome.invoked is True
+    assert outcome.record.http_request_dispatched is True
+    assert outcome.record.response_received is True
+    assert outcome.record.http_status_code == 429
+    assert outcome.record.failure_code is FailureCode.RATE_LIMITING
+    assert outcome.record.end_to_end_latency_ms is not None
+
+
+def test_estimated_cost_uses_estimated_cost_evidence_source() -> None:
+    from decimal import Decimal
+
+    cost = CostEstimate(amount=Decimal("0.000001"), source="estimated", basis="usage x price")
+    response = _response().model_copy(
+        update={"synthetic_cost": cost, "evidence_source": EvidenceSource.PROVIDER_REPORTED}
+    )
+    outcome = asyncio.run(_runner(adapter=FakeAdapter(response=response)).run(_policy()))
+    assert outcome.record.cost_evidence_source is EvidenceSource.ESTIMATED
+
+
+def test_invoked_timeout_has_unknown_dispatch_status() -> None:
+    class BlockingAdapter(FakeAdapter):
+        async def execute(self, request: ExecutionRequest, model: Any) -> NormalizedResponse:
+            self.calls += 1
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    policy = _policy()
+    object.__setattr__(policy, "timeout_seconds", 0.01)
+    runner = _runner(adapter=BlockingAdapter())
+    outcome = asyncio.run(runner.run(policy))
+    assert outcome.invoked is True
+    assert outcome.record.http_request_dispatched is None
+    assert outcome.record.response_received is False
+    assert outcome.record.http_status_code is None
+    assert outcome.record.end_to_end_latency_ms is not None
+
+
+def test_pre_dispatch_rejection_reports_no_dispatch() -> None:
+    runner = _runner()
+    policy = _policy()
+    object.__setattr__(policy, "local_authorized", False)
+    outcome = asyncio.run(runner.run(policy))
+    assert outcome.invoked is False
+    assert outcome.record.http_request_dispatched is False
+    assert outcome.record.response_received is False
+
+
+def test_file_process_lock_blocks_concurrent_acquire(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import FileProcessLock
+
+    lock = FileProcessLock(tmp_path / "verify.lock")
+    with lock.acquire():
+        with pytest.raises(VerificationLockError):
+            with lock.acquire():
+                pass
+
+
+def test_linux_proc_resource_monitor_samples_and_detects_pressure(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal:       16000000 kB\n"
+        "MemAvailable:    8000000 kB\n"
+        "SwapTotal:       2000000 kB\n"
+        "SwapFree:        2000000 kB\n",
+        encoding="utf-8",
+    )
+    monitor = LinuxProcResourceMonitor(ResourcePolicy.for_llama3_2(), meminfo_path=meminfo)
+    sample = monitor.sample()
+    assert sample.available_ram_bytes == 8000000 * 1024
+    assert sample.swap_used_bytes == 0
+
+
+def test_linux_proc_resource_monitor_rejects_unavailable_meminfo(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    monitor = LinuxProcResourceMonitor(
+        ResourcePolicy.for_llama3_2(), meminfo_path=tmp_path / "missing"
+    )
+    with pytest.raises(ResourcePressureError):
+        monitor.sample()
+
+
+def test_prompt_compliance_none_on_failure() -> None:
+    error = ProviderInvocationError(build_error(FailureCode.TIMEOUT))
+    outcome = asyncio.run(_runner(adapter=FakeAdapter(error=error)).run(_policy()))
+    assert outcome.record.prompt_compliance is None
+
+
+def test_cloud_execution_records_http_status_on_provider_error() -> None:
+    error = ProviderInvocationError(
+        build_error(
+            FailureCode.RATE_LIMITING,
+            status_code=429,
+            evidence_source=EvidenceSource.PROVIDER_REPORTED,
+        )
+    )
+    outcome = asyncio.run(_cloud_runner(adapter=FakeCloudAdapter(error=error)).run(_cloud_policy()))
+    assert outcome.record.http_request_dispatched is True
+    assert outcome.record.response_received is True
+    assert outcome.record.http_status_code == 429
+
+
+def test_linux_proc_resource_monitor_memory_pressure(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal:       16000000 kB\n"
+        "MemAvailable:     100000 kB\n"
+        "SwapTotal:       2000000 kB\n"
+        "SwapFree:        2000000 kB\n",
+        encoding="utf-8",
+    )
+    monitor = LinuxProcResourceMonitor(ResourcePolicy.for_llama3_2(), meminfo_path=meminfo)
+    with pytest.raises(ResourcePressureError):
+        asyncio.run(monitor.monitor(monitor.sample(), asyncio.Event()))
+
+
+def test_linux_proc_resource_monitor_swap_growth(tmp_path: Path) -> None:
+    from cortexroute.verification.runner import LinuxProcResourceMonitor
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        "MemTotal:       16000000 kB\n"
+        "MemAvailable:    8000000 kB\n"
+        "SwapTotal:       2000000 kB\n"
+        "SwapFree:        2000000 kB\n",
+        encoding="utf-8",
+    )
+    monitor = LinuxProcResourceMonitor(
+        ResourcePolicy.for_llama3_2(max_swap_growth_bytes=1024), meminfo_path=meminfo
+    )
+    baseline = monitor.sample()
+    meminfo.write_text(
+        "MemTotal:       16000000 kB\n"
+        "MemAvailable:    8000000 kB\n"
+        "SwapTotal:       2000000 kB\n"
+        "SwapFree:        1990000 kB\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ResourcePressureError):
+        asyncio.run(monitor.monitor(baseline, asyncio.Event()))
+
+
+def test_diagnostic_reason_mapping_branches() -> None:
+    from cortexroute.domain import PolicyRejectionError as PRE
+    from cortexroute.verification.runner import VerificationRunner as VR
+
+    assert VR._diagnostic_reason(_policy(), None) is None
+    assert (
+        VR._diagnostic_reason(_policy(), PRE.single("adapter_health", "not_invocation_ready"))
+        == "adapter_not_invocation_ready"
+    )
+    assert (
+        VR._diagnostic_reason(_policy(), PRE.single("resources", "memory_pressure"))
+        == "insufficient_available_memory"
+    )
+    assert (
+        VR._diagnostic_reason(
+            _policy(),
+            ProviderInvocationError(build_error(FailureCode.SERVED_MODEL_MISMATCH)),
+        )
+        == "served_model_mismatch"
+    )
+    assert VR._diagnostic_reason(_policy(), TimeoutError()) == "timeout"
+    assert VR._diagnostic_reason(_policy(), asyncio.CancelledError()) == "cancellation"
+    assert (
+        VR._diagnostic_reason(_policy(), ProviderInvocationError(build_error(FailureCode.TIMEOUT)))
+        == "timeout"
+    )
+    assert (
+        VR._diagnostic_reason(
+            _policy(), ProviderInvocationError(build_error(FailureCode.CANCELLATION))
+        )
+        == "cancellation"
+    )
+    assert (
+        VR._diagnostic_reason(_policy(), PRE.single("resources", "swap_growth"))
+        == "excessive_swap_growth"
+    )
+    assert (
+        VR._diagnostic_reason(_policy(), PRE.single("resources", "unavailable"))
+        == "resource_monitor_unavailable"
+    )
+    assert (
+        VR._diagnostic_reason(_policy(), PRE.single("resources", "other"))
+        == "resource_policy_rejected"
+    )

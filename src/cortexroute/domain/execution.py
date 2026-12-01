@@ -233,6 +233,8 @@ class ProviderTiming(_StrictFrozenModel):
 
     software_duration_ms: float = Field(ge=0.0)
     provider_reported_total_ms: float | None = Field(default=None, ge=0.0)
+    provider_reported_prompt_ms: float | None = Field(default=None, ge=0.0)
+    provider_reported_completion_ms: float | None = Field(default=None, ge=0.0)
     provider_reported_load_ms: float | None = Field(default=None, ge=0.0)
     provider_reported_eval_ms: float | None = Field(default=None, ge=0.0)
     synthetic_provider_latency_ms: float | None = Field(default=None, ge=0.0)
@@ -240,6 +242,8 @@ class ProviderTiming(_StrictFrozenModel):
     @field_validator(
         "software_duration_ms",
         "provider_reported_total_ms",
+        "provider_reported_prompt_ms",
+        "provider_reported_completion_ms",
         "provider_reported_load_ms",
         "provider_reported_eval_ms",
         "synthetic_provider_latency_ms",

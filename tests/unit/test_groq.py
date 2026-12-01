@@ -147,8 +147,10 @@ def test_usage_timing_request_id_and_finish_reason_are_normalized() -> None:
         assert response.usage.cached_tokens is None
         assert response.usage.total_tokens == 12
         assert response.timing.provider_reported_total_ms == pytest.approx(60.0)
-        assert response.timing.provider_reported_load_ms == pytest.approx(20.0)
-        assert response.timing.provider_reported_eval_ms == pytest.approx(30.0)
+        assert response.timing.provider_reported_prompt_ms == pytest.approx(20.0)
+        assert response.timing.provider_reported_completion_ms == pytest.approx(30.0)
+        assert response.timing.provider_reported_load_ms is None
+        assert response.timing.provider_reported_eval_ms is None
         assert response.timing.synthetic_provider_latency_ms is None
         assert response.timing.software_duration_ms >= 0
         assert response.finish_reason is FinishReason.STOP
@@ -191,6 +193,8 @@ def test_optional_metadata_stays_none() -> None:
         assert response.usage.cached_tokens is None
         assert response.usage.total_tokens is None
         assert response.timing.provider_reported_total_ms is None
+        assert response.timing.provider_reported_prompt_ms is None
+        assert response.timing.provider_reported_completion_ms is None
         assert response.timing.provider_reported_load_ms is None
         assert response.timing.provider_reported_eval_ms is None
         assert response.finish_reason is FinishReason.UNKNOWN

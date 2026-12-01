@@ -154,8 +154,10 @@ class GroqProvider:
         timing = ProviderTiming(
             software_duration_ms=(time.perf_counter_ns() - started) / 1_000_000,
             provider_reported_total_ms=_seconds_to_ms(usage_map.get("total_time")),
-            provider_reported_load_ms=_seconds_to_ms(usage_map.get("prompt_time")),
-            provider_reported_eval_ms=_seconds_to_ms(usage_map.get("completion_time")),
+            provider_reported_prompt_ms=_seconds_to_ms(usage_map.get("prompt_time")),
+            provider_reported_completion_ms=_seconds_to_ms(usage_map.get("completion_time")),
+            provider_reported_load_ms=None,
+            provider_reported_eval_ms=None,
             synthetic_provider_latency_ms=None,
         )
         identity = ProviderIdentity(

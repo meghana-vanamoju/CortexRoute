@@ -30,6 +30,7 @@ class EvidenceSource(StrEnum):
     CATALOG_LISTED = "catalog-listed"
     LOCALLY_OBSERVED = "locally-observed"
     PROVIDER_REPORTED = "provider-reported"
+    ESTIMATED = "estimated"
     UNVERIFIED = "unverified"
     UNKNOWN = "unknown"
 

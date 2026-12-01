@@ -97,6 +97,18 @@ def _cost_amount(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
 
 
+def _cost_evidence_source(cost: CostEstimate | None) -> EvidenceSource | None:
+    if cost is None:
+        return None
+    if cost.source == "estimated":
+        return EvidenceSource.ESTIMATED
+    if cost.source == "provider-reported":
+        return EvidenceSource.PROVIDER_REPORTED
+    if cost.source == "synthetic":
+        return EvidenceSource.SIMULATED
+    return EvidenceSource.UNKNOWN
+
+
 class ResourcePressureError(PolicyRejectionError):
     """Resource preflight or monitoring failed closed."""
 
@@ -583,6 +595,29 @@ class VerificationRunner:
                 if policy.mode is VerificationMode.SIMULATION
                 else EvidenceClassification.NOT_EXECUTED
             )
+        error_status = error.status_code if isinstance(error, NormalizedError) else None
+        http_status_code: int | None
+        if response is not None and error is None:
+            http_request_dispatched: bool | None = True
+            response_received = True
+            http_status_code = 200
+        elif not invoked:
+            http_request_dispatched = False
+            response_received = False
+            http_status_code = error_status
+        elif error_status is not None:
+            http_request_dispatched = True
+            response_received = True
+            http_status_code = error_status
+        else:
+            http_request_dispatched = None
+            response_received = False
+            http_status_code = None
+
+        prompt_compliance: bool | None = None
+        if response is not None and error is None and policy.synthetic_prompt_id == "exact-ok":
+            prompt_compliance = response.text.strip() == "OK"
+
         record = VerificationRecord(
             verification_run_id=f"verify-{uuid.uuid4().hex}",
             timestamp_utc=utc_now(),
@@ -605,9 +640,10 @@ class VerificationRunner:
             execution_status="success" if response is not None and error is None else "failure",
             request_count=policy.request_count,
             adapter_invoked=invoked,
-            http_request_dispatched=invoked if invoked else None,
-            response_received=response is not None,
+            http_request_dispatched=http_request_dispatched,
+            response_received=response_received,
             successful_inference=response is not None and error is None,
+            http_status_code=http_status_code,
             diagnostic_reason=diagnostic_reason,
             resource_failure_measurements=resource_measurements,
             cloud_authorized=policy.cloud_authorized,
@@ -616,15 +652,16 @@ class VerificationRunner:
             estimated_max_cost=estimated_max_cost,
             usage=response.usage if response is not None else TokenUsage(),
             finish_reason=response.finish_reason if response is not None else None,
-            end_to_end_latency_ms=elapsed_ms if response is not None else None,
+            end_to_end_latency_ms=elapsed_ms if (response is not None or invoked) else None,
             provider_timing=response.timing if response is not None else None,
             resource_snapshots=tuple(samples),
             cost=response.synthetic_cost if response is not None else None,
-            cost_evidence_source=response.evidence_source
+            cost_evidence_source=_cost_evidence_source(response.synthetic_cost)
             if response is not None and response.synthetic_cost is not None
             else None,
             failure_code=error.code if error is not None else None,
             evidence_classification=classification,
+            prompt_compliance=prompt_compliance,
         )
         return VerificationOutcome(record=record, invoked=invoked)
 
@@ -658,9 +695,10 @@ class VerificationRunner:
             execution_status="dry_run" if policy.dry_run else "not_executed",
             request_count=policy.request_count,
             adapter_invoked=False,
-            http_request_dispatched=None,
+            http_request_dispatched=False,
             response_received=False,
             successful_inference=False,
+            http_status_code=None,
             diagnostic_reason=None,
             cloud_authorized=policy.cloud_authorized,
             pricing_source_url=policy.pricing_source_url,
@@ -675,6 +713,7 @@ class VerificationRunner:
             cost_evidence_source=None,
             failure_code=None,
             evidence_classification=classification,
+            prompt_compliance=None,
         )
         return VerificationOutcome(record=record, invoked=False)
 
@@ -687,6 +726,7 @@ class VerificationRunner:
         samples: tuple[ResourceSnapshot, ...] | list[ResourceSnapshot],
         diagnostic_reason: str | None = None,
         resource_measurements: ResourceFailureMeasurements | None = None,
+        end_to_end_latency_ms: float | None = None,
     ) -> VerificationOutcome:
         git_commit, git_dirty = self._git_info()
         model = None
@@ -708,6 +748,17 @@ class VerificationRunner:
                 sanitize_exception_code(error),
                 evidence_source=EvidenceSource.MOCK_VERIFIED,
             )
+        error_status = normalized_error.status_code
+        if not invoked:
+            http_request_dispatched: bool | None = False
+            response_received = False
+        elif error_status is not None:
+            http_request_dispatched = True
+            response_received = True
+        else:
+            http_request_dispatched = None
+            response_received = False
+
         record = VerificationRecord(
             verification_run_id=f"verify-{uuid.uuid4().hex}",
             timestamp_utc=utc_now(),
@@ -726,9 +777,10 @@ class VerificationRunner:
             execution_status="failure",
             request_count=policy.request_count,
             adapter_invoked=invoked,
-            http_request_dispatched=invoked if invoked else None,
-            response_received=False,
+            http_request_dispatched=http_request_dispatched,
+            response_received=response_received,
             successful_inference=False,
+            http_status_code=error_status,
             diagnostic_reason=diagnostic_reason
             if diagnostic_reason is not None
             else self._diagnostic_reason(policy, error),
@@ -739,7 +791,7 @@ class VerificationRunner:
             estimated_max_cost=None,
             usage=TokenUsage(),
             finish_reason=None,
-            end_to_end_latency_ms=None,
+            end_to_end_latency_ms=end_to_end_latency_ms,
             provider_timing=None,
             resource_snapshots=tuple(samples),
             cost=None,
@@ -752,6 +804,7 @@ class VerificationRunner:
                 if policy.mode in {VerificationMode.LOCAL, VerificationMode.CLOUD}
                 else EvidenceClassification.SIMULATED
             ),
+            prompt_compliance=None,
         )
         return VerificationOutcome(record=record, invoked=invoked)
 
@@ -779,7 +832,7 @@ class VerificationRunner:
 
     @staticmethod
     def _diagnostic_reason(
-        policy: VerificationPolicy, error: Exception | NormalizedError | None
+        policy: VerificationPolicy, error: BaseException | NormalizedError | None
     ) -> str | None:
         if error is None:
             return None

@@ -104,7 +104,7 @@ class VerificationRecord(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, validate_assignment=True)
 
-    record_schema_version: str = "1.1"
+    record_schema_version: str = "1.2"
     verification_run_id: str
     timestamp_utc: datetime
     git_commit: str | None = None
@@ -129,6 +129,7 @@ class VerificationRecord(BaseModel):
     http_request_dispatched: bool | None = None
     response_received: bool = False
     successful_inference: bool = False
+    http_status_code: int | None = Field(default=None, ge=100, le=599)
     diagnostic_reason: str | None = None
     resource_failure_measurements: ResourceFailureMeasurements | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
@@ -140,6 +141,7 @@ class VerificationRecord(BaseModel):
     cost_evidence_source: EvidenceSource | None = None
     failure_code: FailureCode | None = None
     evidence_classification: EvidenceClassification
+    prompt_compliance: bool | None = None
     redaction_applied: bool = True
 
     @field_validator(
