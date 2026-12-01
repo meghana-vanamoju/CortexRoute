@@ -18,6 +18,7 @@ def test_project_imports_and_prefix_are_isolated() -> None:
 
 
 def test_unapproved_scientific_packages_are_not_inherited() -> None:
-    # scikit-learn/numpy/scipy are approved Stage 7 dependencies (pyproject.toml).
-    for forbidden in ("pandas", "streamlit", "plotly", "sqlalchemy"):
+    # scikit-learn/numpy/scipy are approved Stage 7 dependencies.
+    # streamlit/plotly/pandas are approved Stage 11 dashboard dependencies.
+    for forbidden in ("sqlalchemy",):
         assert importlib.util.find_spec(forbidden) is None
