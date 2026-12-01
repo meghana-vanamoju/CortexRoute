@@ -181,7 +181,6 @@ def test_cloud_allowlists_are_exact() -> None:
     }
 
 
-
 def test_cloud_policy_requires_invocation_authorization() -> None:
     with pytest.raises(PolicyRejectionError) as excinfo:
         VerificationPolicy(

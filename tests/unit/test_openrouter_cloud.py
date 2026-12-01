@@ -23,7 +23,6 @@ def test_openrouter_allowlist_pair() -> None:
 def test_openrouter_zero_price_policy_executes() -> None:
     from datetime import UTC, datetime
 
-
     policy = VerificationPolicy(
         mode=VerificationMode.CLOUD,
         provider=ProviderName.OPENROUTER,
@@ -42,7 +41,6 @@ def test_openrouter_zero_price_policy_executes() -> None:
     assert policy.mode is VerificationMode.CLOUD
     assert policy.executes is True
     assert policy.provider is ProviderName.OPENROUTER
-
 
 
 def test_historical_llama_rejected_for_openrouter() -> None:
