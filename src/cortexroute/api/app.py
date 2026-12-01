@@ -40,7 +40,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_path = _db_path(settings)
     store = SQLiteStore(db_path)
     app.state.store = store
-    app.state.execution_service = RoutingExecutionService(store=store)
+    from cortexroute.routing.engine import RoutingEngine
+    routing_engine = RoutingEngine()
+    app.state.routing_engine = routing_engine
+    app.state.execution_service = RoutingExecutionService(store=store, engine=routing_engine)
     emit(
         logger,
         "app.startup",

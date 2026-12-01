@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 from cortexroute.registry import ModelRegistry, load_model_registry
 from cortexroute.routing.features import extract_features
-from cortexroute.routing.ml import MLRouter
+from cortexroute.routing.ml import MLModelInfo, MLRouter
 from cortexroute.routing.multi_objective import route_multi_objective
 from cortexroute.routing.rule_based import VERIFIED_LIVE_MODELS, route_fixed, route_rule_based
 from cortexroute.routing.types import (
@@ -30,11 +30,17 @@ class RoutingComparison:
 
 
 class RoutingEngine:
+    _ml_cache: ClassVar[dict[int, tuple[MLRouter, MLModelInfo]]] = {}
+
     def __init__(self, registry: ModelRegistry | None = None, *, seed: int = 42) -> None:
         self.registry = registry or load_model_registry()
-        self.ml_router = MLRouter(seed=seed)
-        self.ml_info = self.ml_router.train(prefer="logistic_regression")
-        self._rf_info = self.ml_router  # keep simple; train() stores info
+        cached = self._ml_cache.get(seed)
+        if cached is None:
+            router = MLRouter(seed=seed)
+            info = router.train(prefer="logistic_regression")
+            self._ml_cache[seed] = (router, info)
+            cached = (router, info)
+        self.ml_router, self.ml_info = cached
 
     def extract(self, query: str) -> QueryFeatures:
         return extract_features(query)
