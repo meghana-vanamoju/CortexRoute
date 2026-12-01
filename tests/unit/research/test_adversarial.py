@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -14,7 +15,7 @@ from cortexroute.research.schemas.common import (
 from cortexroute.research.schemas.observation import ExecutionObservation
 
 
-def _base_obs(**kw):
+def _base_obs(**kw: Any) -> dict[str, Any]:
     base = dict(
         observation_id="o1",
         experiment_id="exp1",

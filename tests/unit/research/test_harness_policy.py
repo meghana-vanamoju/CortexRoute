@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,7 +21,7 @@ from cortexroute.research.schemas.manifest import (
 )
 
 
-def _manifest(mode=EvidenceMode.SIMULATION, **kw):
+def _manifest(mode: EvidenceMode = EvidenceMode.SIMULATION, **kw: Any) -> ExperimentManifest:
     base = dict(
         experiment_id="exp1",
         git_commit="abc1234",

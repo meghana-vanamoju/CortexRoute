@@ -77,7 +77,7 @@ def test_split_group_integrity() -> None:
     manifest = split_queries(qs, dataset_version="fixture-v1", split_id="s1", seed=42)
     issues = find_split_leakage(manifest)
     assert issues == []
-    groups = {}
+    groups: dict[str, set[str]] = {}
     for a in manifest.assignments:
         groups.setdefault(a.group_id, set()).add(a.split.value)
     assert all(len(v) == 1 for v in groups.values())

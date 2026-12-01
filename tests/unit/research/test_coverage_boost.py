@@ -50,7 +50,7 @@ from cortexroute.research.schemas.manifest import (
 from cortexroute.research.schemas.observation import ExecutionObservation
 
 
-def _manifest(tmp_path: Path, mode=EvidenceMode.MOCK):
+def _manifest(tmp_path: Path, mode: EvidenceMode = EvidenceMode.MOCK) -> ExperimentManifest:
     return ExperimentManifest.build(
         experiment_id="exp1",
         git_commit="abc1234",

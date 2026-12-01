@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
-from cortexroute.domain import CostEstimate, ProviderName, TokenUsage
+from cortexroute.domain import CostEstimate, FailureCode, ProviderName, TokenUsage
 from cortexroute.research.labeling.derive import derive_label
 from cortexroute.research.labeling.policy import LabelPolicy
 from cortexroute.research.schemas.assessment import (
@@ -21,7 +22,17 @@ from cortexroute.research.schemas.common import (
 from cortexroute.research.schemas.observation import ExecutionObservation
 
 
-def _obs(obs_id, qid, model, provider, mode, evidence, status, failure=None, cost=None):
+def _obs(
+    obs_id: str,
+    qid: str,
+    model: str,
+    provider: ProviderName,
+    mode: EvidenceMode,
+    evidence: ObservationEvidenceClass,
+    status: ObservationStatus,
+    failure: FailureCode | None = None,
+    cost: CostEstimate | None = None,
+) -> ExecutionObservation:
     return ExecutionObservation.build(
         observation_id=obs_id,
         experiment_id="exp1",
@@ -42,7 +53,9 @@ def _obs(obs_id, qid, model, provider, mode, evidence, status, failure=None, cos
     )
 
 
-def _assessment(aid, obs_id, qid, met=True, score=0.8):
+def _assessment(
+    aid: str, obs_id: str, qid: str, met: bool | None = True, score: float = 0.8
+) -> QualityAssessment:
     return QualityAssessment.build(
         assessment_id=aid,
         observation_id=obs_id,
@@ -77,7 +90,7 @@ def test_missing_observation_not_negative() -> None:
         EvidenceMode.MOCK,
         ObservationEvidenceClass.MOCK_VERIFIED,
         ObservationStatus.SUCCESS,
-        cost=CostEstimate(amount="0", currency="USD", source="estimated", basis="mock"),
+        cost=CostEstimate(amount=Decimal("0"), currency="USD", source="estimated", basis="mock"),
     )
     asmt = _assessment("a1", "o1", "q1", True, 0.9)
     label = derive_label(
@@ -110,7 +123,7 @@ def test_sim_mock_not_empirical() -> None:
         EvidenceMode.SIMULATION,
         ObservationEvidenceClass.SIMULATED,
         ObservationStatus.SUCCESS,
-        cost=CostEstimate(amount="0", currency="USD", source="estimated", basis="mock"),
+        cost=CostEstimate(amount=Decimal("0"), currency="USD", source="estimated", basis="mock"),
     )
     asmt = _assessment("a1", "o1", "q1", True, 0.9)
     label = derive_label(
