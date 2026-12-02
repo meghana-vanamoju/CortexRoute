@@ -410,17 +410,8 @@ with st.sidebar:
         """,
         unsafe_allow_html=True,
     )
-    st.session_state.api_base = st.text_input("Backend endpoint", st.session_state.api_base)
-    if st.session_state.api_base != api.base_url:
-        api = client()
-        health, health_error = safe_call(api.health)
-    theme_light = st.toggle("Light theme", key="light_theme_toggle")
-    st.session_state.theme = "light" if theme_light else "dark"
-    THEME = st.session_state.theme
-    st.query_params["theme"] = THEME
-    st.markdown(theme_css(THEME), unsafe_allow_html=True)
-    st.markdown("---")
 
+    st.caption("NAVIGATION")
     navigation = [
         (
             "OBSERVE",
@@ -453,6 +444,18 @@ with st.sidebar:
                 width="stretch",
             ):
                 st.session_state.active_page = label
+
+    st.markdown("---")
+    st.caption("SETTINGS")
+    st.session_state.api_base = st.text_input("Backend endpoint", st.session_state.api_base)
+    if st.session_state.api_base != api.base_url:
+        api = client()
+        health, health_error = safe_call(api.health)
+    theme_light = st.toggle("Light theme", key="light_theme_toggle")
+    st.session_state.theme = "light" if theme_light else "dark"
+    THEME = st.session_state.theme
+    st.query_params["theme"] = THEME
+    st.markdown(theme_css(THEME), unsafe_allow_html=True)
 
     st.markdown("---")
     if health_error or not health:

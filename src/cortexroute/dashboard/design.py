@@ -149,9 +149,14 @@ def theme_css(theme: str) -> str:
       color: var(--cr-text);
       border-right: 1px solid var(--cr-border);
     }}
-    [data-testid="stSidebar"] > div:first-child {{
-      padding-top: 0.65rem;
+    [data-testid="stSidebarContent"] {{
+      padding-top: 0.25rem;
       background: var(--cr-sidebar);
+    }}
+    [data-testid="stSidebarHeader"] {{
+      height: 2.5rem;
+      min-height: 2.5rem;
+      margin-bottom: 0;
     }}
     [data-testid="stSidebar"] label,
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
@@ -178,13 +183,20 @@ def theme_css(theme: str) -> str:
     [data-testid="stSidebar"] .stCaption {{ color: var(--cr-muted) !important; }}
     [data-testid="stVerticalBlock"] {{ gap: 0.8rem; }}
     [data-testid="stHorizontalBlock"] {{ gap: 0.8rem; }}
-    .cr-brand {{ display:flex; align-items:center; gap:0.65rem; margin:0.15rem 0 0.1rem; }}
+    .cr-brand {{
+      display:flex; align-items:center; gap:0.65rem;
+      margin:0 0 0.2rem; padding:0.15rem 0 0.8rem;
+      border-bottom:1px solid var(--cr-border);
+      transform:translateY(-1.5rem);
+    }}
     .cr-logo {{
-      width:2.1rem; height:2.1rem; display:grid; place-items:center;
+      width:2.3rem; height:2.3rem; display:grid; place-items:center;
       color:var(--cr-accent); background:var(--cr-elevated);
       border:1px solid var(--cr-border); border-radius:0.65rem;
     }}
-    .cr-brand-name {{ font-size:1.04rem; font-weight:700; letter-spacing:-0.025em; }}
+    .cr-brand-name {{
+      font-size:1.45rem; line-height:1.1; font-weight:700; letter-spacing:-0.035em;
+    }}
     .cr-brand-subtitle {{ font-size:0.68rem; color:var(--cr-muted); margin-top:0.05rem; }}
     .cr-kicker {{
       color:var(--cr-accent); font-size:0.68rem; font-weight:700;
@@ -489,7 +501,6 @@ def theme_css(theme: str) -> str:
       padding:0.32rem 0.55rem;
       font-size:0.84rem;
     }}
-    [data-testid="stSidebar"] .cr-brand {{ margin-bottom:0; }}
     [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {{ line-height:1.25; }}
     @media (max-width: 760px) {{
       .block-container {{ padding:1rem 0.85rem 1.6rem; }}
