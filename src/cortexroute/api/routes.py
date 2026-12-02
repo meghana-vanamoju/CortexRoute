@@ -139,26 +139,27 @@ class BenchmarkRequest(BaseModel):
 async def run_benchmark(req: BenchmarkRequest, request: Request) -> dict[str, Any]:
     svc = request.app.state.execution_service
     store = request.app.state.store
-    strategies = [
-        RoutingStrategy.FIXED,
-        RoutingStrategy.RULE_BASED,
-        RoutingStrategy.ML,
-        RoutingStrategy.MULTI_OBJECTIVE,
+    entries = [
+        (RoutingStrategy.FIXED, "ollama/llama3.2:latest", "fixed_local"),
+        (RoutingStrategy.FIXED, "groq/openai/gpt-oss-20b", "fixed_cloud"),
+        (RoutingStrategy.RULE_BASED, None, "rule_based"),
+        (RoutingStrategy.ML, None, "ml"),
+        (RoutingStrategy.MULTI_OBJECTIVE, None, "multi_objective"),
     ]
     summary: dict[str, Any] = {
         "strategies": {},
         "evidence_mode": "simulated",
         "note": "Synthetic/simulated benchmark only; no quality measurements fabricated.",
     }
-    for strat in strategies:
+    for strat, fixed_model, display_name in entries:
         rows = []
         for i, q in enumerate(req.queries[:10]):
             r = await svc.execute(
-                request_id=f"bench-{int(time.time())}-{strat.value}-{i}",
+                request_id=f"b-{int(time.time())}-{display_name[:6]}-{i}",
                 query=q,
                 strategy=strat,
                 preference=req.preference,
-                fixed_model="ollama/llama3.2:latest" if strat == RoutingStrategy.FIXED else None,
+                fixed_model=fixed_model,
             )
             rows.append(
                 {
@@ -172,12 +173,13 @@ async def run_benchmark(req: BenchmarkRequest, request: Request) -> dict[str, An
         succ = sum(1 for r in rows if r["success"])
         avg_lat = sum((r["latency_ms"] or 0) for r in rows) / total if total else 0
         avg_cost = sum(float(r["estimated_cost_usd"] or 0) for r in rows) / total if total else 0
-        summary["strategies"][strat.value] = {
+        summary["strategies"][display_name] = {
             "total": total,
             "success_rate": succ / total if total else 0,
             "avg_latency_ms": avg_lat,
             "avg_estimated_cost_usd": avg_cost,
             "fallback_count": sum(r["fallback_count"] for r in rows),
+            "fixed_model": fixed_model,
         }
     run_id = f"bench-{int(time.time())}"
     store.save_benchmark(run_id, len(req.queries[:10]), summary)

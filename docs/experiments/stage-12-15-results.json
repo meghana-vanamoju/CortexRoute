@@ -1,13 +1,13 @@
 {
-  "generated_at_utc": "2026-12-01T10:02:11.694118+00:00",
-  "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+  "generated_at_utc": "2026-12-01T15:13:36.176317+00:00",
+  "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
   "experiments": [
     {
       "experiment_id": "EXP-1",
       "name": "Query feature extraction",
       "dataset_version": "fixture-v1",
       "evidence_mode": "synthetic_fixture_deterministic",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": null,
       "sample_size": 24,
       "measurement_units": {
@@ -152,7 +152,7 @@
       "name": "Routing strategy comparison",
       "dataset_version": "fixture-v1",
       "evidence_mode": "simulated",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": 42,
       "sample_size": 24,
       "config": {
@@ -186,6 +186,7 @@
         "preference": "balanced",
         "seed": 42,
         "fixed_model": "ollama/llama3.2:latest",
+        "fixed_models": null,
         "max_retries": 1,
         "max_fallbacks": 2,
         "deadline_seconds": 10.0,
@@ -198,16 +199,16 @@
         "tokens": "tokens"
       },
       "strategy_summaries": {
-        "fixed": {
+        "fixed_local": {
           "total": 24,
           "success_count": 24,
           "failure_count": 0,
           "success_rate": 1.0,
           "fallback_count": 0,
           "latency_ms": {
-            "avg": 0.5302232081400385,
-            "median": 0.5098149995319545,
-            "p95": 0.7183974514191505
+            "avg": 0.3457736250614592,
+            "median": 0.33158599990201765,
+            "p95": 0.4245616503794736
           },
           "estimated_cost_usd": {
             "avg": 1.25e-07,
@@ -238,9 +239,9 @@
           "success_rate": 1.0,
           "fallback_count": 0,
           "latency_ms": {
-            "avg": 0.5804568750136241,
-            "median": 0.44040349894203246,
-            "p95": 0.6094683511037147
+            "avg": 0.2932351666989537,
+            "median": 0.28655899996010703,
+            "p95": 0.35760879950430535
           },
           "estimated_cost_usd": {
             "avg": 8.333333333333333e-08,
@@ -260,7 +261,7 @@
           },
           "evidence_mode": "simulated",
           "relative_vs_fixed_baseline": {
-            "latency_avg_delta_ms": 0.05023366687358555,
+            "latency_avg_delta_ms": -0.05253845836250548,
             "cost_avg_delta_usd": -4.166666666666667e-08,
             "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
           }
@@ -272,9 +273,9 @@
           "success_rate": 1.0,
           "fallback_count": 0,
           "latency_ms": {
-            "avg": 1.6032192923679152,
-            "median": 1.5121614997042343,
-            "p95": 2.275688352528959
+            "avg": 0.9698048332135537,
+            "median": 0.9353029995509132,
+            "p95": 1.160685049762833
           },
           "estimated_cost_usd": {
             "avg": 4.166666666666666e-08,
@@ -294,7 +295,7 @@
           },
           "evidence_mode": "simulated",
           "relative_vs_fixed_baseline": {
-            "latency_avg_delta_ms": 1.0729960842278765,
+            "latency_avg_delta_ms": 0.6240312081520945,
             "cost_avg_delta_usd": -8.333333333333334e-08,
             "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
           }
@@ -306,9 +307,9 @@
           "success_rate": 1.0,
           "fallback_count": 0,
           "latency_ms": {
-            "avg": 1.4434667497577418,
-            "median": 1.4372609985002782,
-            "p95": 1.8504218511225186
+            "avg": 0.9217012917209407,
+            "median": 0.8967190001385461,
+            "p95": 1.1539219503902132
           },
           "estimated_cost_usd": {
             "avg": 4.166666666666666e-08,
@@ -328,15 +329,15 @@
           },
           "evidence_mode": "simulated",
           "relative_vs_fixed_baseline": {
-            "latency_avg_delta_ms": 0.9132435416177033,
+            "latency_avg_delta_ms": 0.5759276666594815,
             "cost_avg_delta_usd": -8.333333333333334e-08,
             "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
           }
         }
       },
       "artifact_paths": {
-        "json": "/home/meghana/Documents/CortexRoute/docs/experiments/artifacts/b-20261201T100211Z-exp2-fixtures.json",
-        "csv": "/home/meghana/Documents/CortexRoute/docs/experiments/artifacts/b-20261201T100211Z-exp2-fixtures.csv"
+        "json": "/home/meghana/Documents/CortexRoute/docs/experiments/artifacts/b-20261201T151335Z-exp2-fixtures.json",
+        "csv": "/home/meghana/Documents/CortexRoute/docs/experiments/artifacts/b-20261201T151335Z-exp2-fixtures.csv"
       },
       "limitations": [
         "Simulation-only; no real provider requests or real inference latency.",
@@ -351,7 +352,7 @@
       "name": "ML development evaluation",
       "dataset_version": "routing-dev-synthetic-v1",
       "evidence_mode": "simulated_synthetic_training",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": 42,
       "sample_size": 45,
       "dataset_provenance": "synthetic_development_only_rule_derived; empirical=false",
@@ -423,7 +424,7 @@
       "name": "Optimization preference comparison",
       "dataset_version": "fixture-v1",
       "evidence_mode": "simulated",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": 42,
       "sample_size": 24,
       "measurement_units": {
@@ -623,7 +624,7 @@
       "name": "Failure resilience",
       "dataset_version": "n/a",
       "evidence_mode": "simulated_deterministic_failure_injection",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": 42,
       "sample_size": 8,
       "measurement_units": {
@@ -649,7 +650,7 @@
               "status": "failure",
               "error_code": "timeout",
               "error_message": "ProviderInvocationError",
-              "latency_ms": 0.2227100012532901
+              "latency_ms": 0.22188900038599968
             },
             {
               "attempt": 2,
@@ -657,7 +658,7 @@
               "provider": "groq",
               "retry": 1,
               "status": "success",
-              "latency_ms": 0.38201899951673113,
+              "latency_ms": 0.368533000255411,
               "evidence_source": "simulated"
             }
           ],
@@ -674,7 +675,7 @@
               "status": "failure",
               "error_code": "unknown_provider_error",
               "error_message": "ProviderInvocationError",
-              "latency_ms": 0.1990749988181051
+              "latency_ms": 0.1757099998940248
             },
             {
               "attempt": 2,
@@ -683,7 +684,7 @@
               "status": "failure",
               "error_code": "unknown_provider_error",
               "error_message": "ProviderInvocationError",
-              "latency_ms": 0.2999040007125586
+              "latency_ms": 0.26683599935495295
             },
             {
               "attempt": 3,
@@ -691,7 +692,7 @@
               "provider": "ollama",
               "retry": 0,
               "status": "success",
-              "latency_ms": 0.48695700024836697,
+              "latency_ms": 0.3983099995821249,
               "evidence_source": "simulated"
             }
           ],
@@ -746,7 +747,7 @@
       "name": "Application performance",
       "dataset_version": "fixture-v1",
       "evidence_mode": "local_software_measurement",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": 42,
       "sample_size": 24,
       "environment": {
@@ -762,47 +763,47 @@
         "feature_extraction": {
           "warmup": 3,
           "iterations": 20,
-          "avg_ms": 0.034485549622331746,
-          "median_ms": 0.03406900032132398,
-          "p95_ms": 0.03677999848150648,
-          "min_ms": 0.03382299837539904,
-          "max_ms": 0.037149999116081744
+          "avg_ms": 0.03026864997082157,
+          "median_ms": 0.029967999580549076,
+          "p95_ms": 0.03238299996155547,
+          "min_ms": 0.02957699962280458,
+          "max_ms": 0.03323500004626112
         },
         "routing_decision": {
           "warmup": 3,
           "iterations": 20,
-          "avg_ms": 0.7061218002490932,
-          "median_ms": 0.6887265008117538,
-          "p95_ms": 0.8041640030569397,
-          "min_ms": 0.6344940011331346,
-          "max_ms": 0.9253820026060566
+          "avg_ms": 0.5623552501674567,
+          "median_ms": 0.5587655000454106,
+          "p95_ms": 0.5809530002807151,
+          "min_ms": 0.5483400000230176,
+          "max_ms": 0.582737000513589
         },
         "ml_prediction": {
           "warmup": 3,
           "iterations": 20,
-          "avg_ms": 0.5473708501085639,
-          "median_ms": 0.5308295003487729,
-          "p95_ms": 0.5858730000909418,
-          "min_ms": 0.518264998390805,
-          "max_ms": 0.6015319995640311
+          "avg_ms": 0.47133784996731265,
+          "median_ms": 0.46800949985481566,
+          "p95_ms": 0.49127999955089763,
+          "min_ms": 0.45859700003347825,
+          "max_ms": 0.4971710004610941
         },
         "sqlite_persistence": {
           "warmup": 3,
           "iterations": 20,
-          "avg_ms": 0.07611029996041907,
-          "median_ms": 0.0750010021874914,
-          "p95_ms": 0.0818939988675993,
-          "min_ms": 0.07331799861276522,
-          "max_ms": 0.0873039971338585
+          "avg_ms": 0.06686829988211684,
+          "median_ms": 0.0655714998174517,
+          "p95_ms": 0.07156800074881176,
+          "min_ms": 0.06466499962698435,
+          "max_ms": 0.0790229996709968
         },
         "end_to_end_simulated_execution": {
           "warmup": 2,
           "iterations": 10,
-          "avg_ms": 1.229135800167569,
-          "median_ms": 1.220076999743469,
-          "p95_ms": 1.2567859994305763,
-          "min_ms": 1.1793300000135787,
-          "max_ms": 1.3045050000073388
+          "avg_ms": 1.2001212000541273,
+          "median_ms": 1.12847700029306,
+          "p95_ms": 1.3838650002071518,
+          "min_ms": 1.0610320005071117,
+          "max_ms": 1.4094949992795591
         }
       },
       "limitations": [
@@ -816,7 +817,7 @@
       "name": "Existing real provider evidence",
       "dataset_version": "n/a",
       "evidence_mode": "historical_smoke_test_evidence",
-      "git_revision": "3bc3eee8706dccc71a275263ad01948d64d4bbba",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
       "random_seed": null,
       "sample_size": 4,
       "measurement_units": {

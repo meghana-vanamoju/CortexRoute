@@ -17,12 +17,19 @@ from typing import Any
 from cortexroute.execution.service import RoutingExecutionService
 from cortexroute.routing.types import RoutingPreference, RoutingStrategy
 
-STRATEGIES = [
-    RoutingStrategy.FIXED,
-    RoutingStrategy.RULE_BASED,
-    RoutingStrategy.ML,
-    RoutingStrategy.MULTI_OBJECTIVE,
-]
+
+# Benchmark entries: (strategy, fixed_model, display_name)
+def _benchmark_entries(config: BenchmarkConfig) -> list[tuple[RoutingStrategy, str | None, str]]:
+    fixed_models = config.fixed_models if config.fixed_models else [config.fixed_model]
+    entries: list[tuple[RoutingStrategy, str | None, str]] = []
+    for fm in fixed_models:
+        # Use a short label for the fixed model
+        label = "fixed_local" if "llama" in fm.lower() else "fixed_cloud"
+        entries.append((RoutingStrategy.FIXED, fm, label))
+    entries.append((RoutingStrategy.RULE_BASED, None, "rule_based"))
+    entries.append((RoutingStrategy.ML, None, "ml"))
+    entries.append((RoutingStrategy.MULTI_OBJECTIVE, None, "multi_objective"))
+    return entries
 
 
 @dataclass
@@ -32,6 +39,7 @@ class BenchmarkConfig:
     preference: str = "balanced"
     seed: int = 42
     fixed_model: str = "ollama/llama3.2:latest"
+    fixed_models: list[str] | None = None
     max_retries: int = 1
     max_fallbacks: int = 2
     deadline_seconds: float = 10.0
@@ -80,17 +88,18 @@ async def run_benchmark_async(config: BenchmarkConfig) -> dict[str, Any]:
     run_id = f"b-{ts}-{safe_name}"
     started = datetime.now(UTC)
     per_query: list[dict[str, Any]] = []
-    by_strategy: dict[str, list[dict[str, Any]]] = {s.value: [] for s in STRATEGIES}
+    entries = _benchmark_entries(config)
+    by_strategy: dict[str, list[dict[str, Any]]] = {e[2]: [] for e in entries}
 
     for i, q in enumerate(config.queries):
-        for strat in STRATEGIES:
-            req_id = f"{run_id[:40]}-{strat.value[:2]}-{i}"
+        for strat, fixed_model, display_name in entries:
+            req_id = f"{run_id[:36]}-{display_name[:6]}-{i}"
             res = await svc.execute(
                 request_id=req_id,
                 query=q,
                 strategy=strat,
                 preference=pref,
-                fixed_model=config.fixed_model if strat == RoutingStrategy.FIXED else None,
+                fixed_model=fixed_model,
                 evidence_mode=config.evidence_mode,
                 max_retries=config.max_retries,
                 max_fallbacks=config.max_fallbacks,
@@ -105,7 +114,9 @@ async def run_benchmark_async(config: BenchmarkConfig) -> dict[str, Any]:
             row = {
                 "query_index": i,
                 "query_length": len(q),
-                "strategy": strat.value,
+                "strategy": display_name,
+                "routing_strategy": strat.value,
+                "fixed_model": fixed_model,
                 "selected_model": res.selected_model,
                 "success": res.success,
                 "status": res.status,
@@ -122,7 +133,7 @@ async def run_benchmark_async(config: BenchmarkConfig) -> dict[str, Any]:
                 "evidence_mode": res.evidence_mode,
             }
             per_query.append(row)
-            by_strategy[strat.value].append(row)
+            by_strategy[display_name].append(row)
 
     strategy_summaries: dict[str, dict[str, Any]] = {}
     for strat_name, rows in by_strategy.items():
@@ -157,7 +168,7 @@ async def run_benchmark_async(config: BenchmarkConfig) -> dict[str, Any]:
         }
 
     # relative deltas vs fixed baseline
-    baseline: dict[str, Any] = strategy_summaries.get("fixed", {})
+    baseline: dict[str, Any] = strategy_summaries.get("fixed_local", {})
     base_lat = (
         (baseline.get("latency_ms") or {}).get("avg")
         if isinstance(baseline.get("latency_ms"), dict)
