@@ -1,0 +1,332 @@
+"""Authoritative append-only accounting ledger for controlled research execution.
+
+Stage 4B.2A provides accounting foundations only: no provider dispatch.
+Monetary amounts are application-side accounting records and do not guarantee
+provider actual billed amounts.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field, ValidationInfo, field_validator, model_validator
+
+from cortexroute.research.harness.locks import advisory_lock
+from cortexroute.research.ids import record_checksum, validate_identifier
+from cortexroute.research.schemas.common import (
+    AttemptReservationState,
+    HashedRecord,
+    ResearchStrictModel,
+    SchemaVersion,
+    bounded_text,
+    finite_decimal,
+    utc_datetime,
+)
+from cortexroute.research.storage import append_jsonl_safe
+
+USD_QUANT = Decimal("0.000001")
+
+
+class AccountingError(ValueError):
+    pass
+
+
+def money(value: Any, field: str) -> Decimal:
+    amount = finite_decimal(value, field)
+    # Reject absurdly large values to avoid overflow/abuse in accounting.
+    if amount > Decimal("1000000"):
+        raise AccountingError(f"{field} out of range")
+    return amount.quantize(USD_QUANT)
+
+
+def money_str(value: Decimal) -> str:
+    return format(value.quantize(USD_QUANT), "f")
+
+
+LEGAL_TRANSITIONS: dict[AttemptReservationState, set[AttemptReservationState]] = {
+    AttemptReservationState.RESERVED: {
+        AttemptReservationState.DISPATCHED,
+        AttemptReservationState.FAILED,
+        AttemptReservationState.UNCERTAIN,
+    },
+    AttemptReservationState.DISPATCHED: {
+        AttemptReservationState.COMPLETED,
+        AttemptReservationState.FAILED,
+        AttemptReservationState.UNCERTAIN,
+    },
+    AttemptReservationState.UNCERTAIN: {
+        AttemptReservationState.RECONCILED,
+        AttemptReservationState.COMPLETED,
+        AttemptReservationState.FAILED,
+    },
+    AttemptReservationState.RECONCILED: set(),
+    AttemptReservationState.COMPLETED: set(),
+    AttemptReservationState.FAILED: set(),
+}
+
+
+class BudgetSummary(ResearchStrictModel):
+    experiment_id: str
+    total_reserved_usd: str = "0.000000"
+    total_committed_estimated_usd: str = "0.000000"
+    total_actual_billed_usd: str = "0.000000"
+    total_uncertain_usd: str = "0.000000"
+    local_compute_cost_usd: str = "0.000000"
+    local_compute_cost_applicable: bool = False
+    total_requests: int = 0
+    evaluation_requests: int = 0
+    warmup_requests: int = 0
+    per_model_requests: dict[str, int] = Field(default_factory=dict)
+    uncertain_reservations: int = 0
+
+
+class AccountingRecord(HashedRecord):
+    schema_version: SchemaVersion = SchemaVersion.V1_0
+    seq: int = Field(ge=1)
+    transaction_id: str
+    experiment_id: str
+    reservation_id: str
+    observation_key: str
+    query_id: str
+    model_key: str
+    repetition: int = Field(ge=1, le=10)
+    is_warmup: bool = False
+    is_evaluation: bool = True
+    from_state: AttemptReservationState | None = None
+    to_state: AttemptReservationState
+    reserved_cost_usd: str = "0.000000"
+    committed_estimated_cost_usd: str = "0.000000"
+    actual_billed_cost_usd: str | None = None
+    local_compute_cost_usd: str = "0.000000"
+    local_compute_cost_applicable: bool = False
+    cost_known: bool = True
+    evidence_ref: str | None = None
+    note: str | None = None
+    created_at_utc: datetime
+
+    @field_validator(
+        "transaction_id",
+        "experiment_id",
+        "reservation_id",
+        "observation_key",
+        "query_id",
+        "model_key",
+    )
+    @classmethod
+    def _ids(cls, value: Any, info: Any) -> str:
+        return validate_identifier(value, info.field_name)
+
+    @field_validator("reserved_cost_usd", "committed_estimated_cost_usd", "local_compute_cost_usd")
+    @classmethod
+    def _money(cls, value: Any, info: Any) -> str:
+        return money_str(money(value, info.field_name))
+
+    @field_validator("actual_billed_cost_usd")
+    @classmethod
+    def _opt_money(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        return money_str(money(value, "actual_billed_cost_usd"))
+
+    @field_validator("created_at_utc")
+    @classmethod
+    def _ts(cls, value: Any) -> datetime:
+        return utc_datetime(value, "created_at_utc")
+
+    @field_validator("evidence_ref", "note")
+    @classmethod
+    def _opt_text(cls, value: Any, info: Any) -> str | None:
+        if value is None:
+            return None
+        return bounded_text(value, info.field_name, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def _validate(self, info: ValidationInfo) -> AccountingRecord:
+        ctx = info.context
+        if isinstance(ctx, dict) and ctx.get("skip_checksum"):
+            return self
+        if self.is_warmup and self.is_evaluation:
+            raise ValueError("record cannot be both warmup and evaluation")
+        if self.actual_billed_cost_usd is not None and not self.evidence_ref:
+            raise ValueError("actual_billed_cost_usd requires evidence_ref")
+        if (
+            not self.cost_known
+            and Decimal(self.reserved_cost_usd) <= 0
+            and self.to_state == AttemptReservationState.RESERVED
+        ):
+            raise ValueError("Unknown monetary cost cannot be treated as zero")
+        if self.from_state is not None:
+            allowed = LEGAL_TRANSITIONS.get(self.from_state, set())
+            if self.to_state not in allowed:
+                raise ValueError(
+                    f"Illegal transition {self.from_state.value} -> {self.to_state.value}"
+                )
+        expected = record_checksum(self.model_dump(mode="json"))
+        if self.checksum_sha256 != expected:
+            raise ValueError("checksum_sha256 does not match canonical record content")
+        return self
+
+    @classmethod
+    def build(cls, **data: Any) -> AccountingRecord:
+        payload = dict(data)
+        payload["checksum_sha256"] = "0" * 64
+        obj = cls.model_validate(payload, context={"skip_checksum": True})
+        payload["checksum_sha256"] = record_checksum(obj.model_dump(mode="json"))
+        return cls.model_validate(payload)
+
+
+@dataclass
+class AccountingLedger:
+    path: Path
+    lock_path: Path | None = None
+
+    def _lock(self) -> AbstractContextManager[dict[str, Any] | None]:
+        lock = self.lock_path or self.path.with_name(self.path.name + ".lock")
+        return advisory_lock(
+            lock, lock_name="accounting_ledger", exclusive=True, timeout_seconds=5.0
+        )
+
+    def load(self) -> list[AccountingRecord]:
+        if not self.path.exists():
+            return []
+        records: list[AccountingRecord] = []
+        with self.path.open("r", encoding="utf-8") as f:
+            for i, line in enumerate(f, start=1):
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise AccountingError(f"Corrupted ledger line {i}") from exc
+                try:
+                    rec = AccountingRecord.model_validate(payload)
+                except Exception as exc:
+                    raise AccountingError(f"Invalid ledger record at line {i}: {exc}") from exc
+                records.append(rec)
+        self._validate_sequence(records)
+        return records
+
+    def _validate_sequence(self, records: list[AccountingRecord]) -> None:
+        seen_seq: set[int] = set()
+        seen_tx: set[str] = set()
+        last = 0
+        for rec in records:
+            if rec.seq in seen_seq:
+                raise AccountingError(f"Duplicate sequence number: {rec.seq}")
+            if rec.transaction_id in seen_tx:
+                raise AccountingError(f"Duplicate transaction id: {rec.transaction_id}")
+            if rec.seq != last + 1:
+                raise AccountingError("Non-monotonic or gapped sequence")
+            seen_seq.add(rec.seq)
+            seen_tx.add(rec.transaction_id)
+            last = rec.seq
+
+    def latest_state_by_observation_key(
+        self, records: list[AccountingRecord] | None = None
+    ) -> dict[str, AttemptReservationState]:
+        recs = records if records is not None else self.load()
+        states: dict[str, AttemptReservationState] = {}
+        for rec in recs:
+            states[rec.observation_key] = rec.to_state
+        return states
+
+    def summary(self, records: list[AccountingRecord] | None = None) -> BudgetSummary:
+        recs = records if records is not None else self.load()
+        if not recs:
+            return BudgetSummary(experiment_id="unknown")
+        experiment_id = recs[0].experiment_id
+        total_reserved = Decimal("0.000000")
+        total_committed = Decimal("0.000000")
+        total_actual = Decimal("0.000000")
+        total_uncertain = Decimal("0.000000")
+        local_compute = Decimal("0.000000")
+        local_applicable = False
+        per_model: dict[str, int] = {}
+        total_requests = 0
+        eval_requests = 0
+        warmup_requests = 0
+        uncertain = 0
+        latest_by_obs = self.latest_state_by_observation_key(recs)
+        # Count requests by first reservation record per observation key
+        counted: set[str] = set()
+        for rec in recs:
+            if (
+                rec.observation_key not in counted
+                and rec.from_state is None
+                and rec.to_state == AttemptReservationState.RESERVED
+            ):
+                counted.add(rec.observation_key)
+                total_requests += 1
+                per_model[rec.model_key] = per_model.get(rec.model_key, 0) + 1
+                if rec.is_warmup:
+                    warmup_requests += 1
+                if rec.is_evaluation:
+                    eval_requests += 1
+        for rec in recs:
+            total_reserved += Decimal(rec.reserved_cost_usd)
+            total_committed += Decimal(rec.committed_estimated_cost_usd)
+            if rec.actual_billed_cost_usd is not None:
+                total_actual += Decimal(rec.actual_billed_cost_usd)
+            local_compute += Decimal(rec.local_compute_cost_usd)
+            local_applicable = local_applicable or rec.local_compute_cost_applicable
+        for obs_key, state in latest_by_obs.items():
+            if state == AttemptReservationState.UNCERTAIN:
+                uncertain += 1
+                # Uncertain monetary amount: sum reserved deltas for uncertain obs.
+                obs_reserved = sum(
+                    (Decimal(r.reserved_cost_usd) for r in recs if r.observation_key == obs_key),
+                    Decimal("0.000000"),
+                )
+                total_uncertain += obs_reserved
+        return BudgetSummary(
+            experiment_id=experiment_id,
+            total_reserved_usd=money_str(total_reserved),
+            total_committed_estimated_usd=money_str(total_committed),
+            total_actual_billed_usd=money_str(total_actual),
+            total_uncertain_usd=money_str(total_uncertain),
+            local_compute_cost_usd=money_str(local_compute),
+            local_compute_cost_applicable=local_applicable,
+            total_requests=total_requests,
+            evaluation_requests=eval_requests,
+            warmup_requests=warmup_requests,
+            per_model_requests=per_model,
+            uncertain_reservations=uncertain,
+        )
+
+    def append(self, record: AccountingRecord) -> None:
+        with self._lock():
+            recs = self.load()
+            expected_seq = (recs[-1].seq + 1) if recs else 1
+            if record.seq != expected_seq:
+                raise AccountingError(f"Expected seq {expected_seq}, got {record.seq}")
+            if any(r.transaction_id == record.transaction_id for r in recs):
+                raise AccountingError("Duplicate transaction id")
+            latest = self.latest_state_by_observation_key(recs)
+            if record.from_state is None:
+                if record.observation_key in latest:
+                    raise AccountingError("Duplicate reservation for observation key")
+                if record.to_state != AttemptReservationState.RESERVED:
+                    raise AccountingError("Initial record must be RESERVED")
+            else:
+                current = latest.get(record.observation_key)
+                if current != record.from_state:
+                    raise AccountingError(
+                        f"State transition mismatch: current={current}, from={record.from_state}"
+                    )
+                allowed = LEGAL_TRANSITIONS.get(record.from_state, set())
+                if record.to_state not in allowed:
+                    raise AccountingError("Illegal state transition")
+            if (
+                not record.cost_known
+                and Decimal(record.reserved_cost_usd) <= 0
+                and record.to_state == AttemptReservationState.RESERVED
+            ):
+                raise AccountingError("Unknown monetary cost cannot be treated as zero")
+            append_jsonl_safe(self.path, record.model_dump(mode="json"))
