@@ -60,6 +60,7 @@ def _auth(manifest: ExperimentManifest, **overrides: object) -> ResearchExecutio
         approver="owner",
         operator_confirmation=OPERATOR_CONFIRMATION_TOKEN,
         manifest_sha256=manifest.checksum_sha256,
+        binding_sha256="c" * 64,
         query_dataset_sha256="a" * 64,
         annotation_dataset_sha256="b" * 64,
         allowed_provider_model_pairs=[
@@ -86,6 +87,7 @@ def test_authorization_validates_for_manifest(tmp_path: Path) -> None:
     validate_authorization_for_manifest(
         auth,
         m,
+        binding_sha256="c" * 64,
         query_dataset_sha256="a" * 64,
         annotation_dataset_sha256="b" * 64,
         approved_evidence_root=Path("/tmp/opencode/cortexroute-evidence-test"),
@@ -100,6 +102,7 @@ def test_authorization_rejects_expired() -> None:
         validate_authorization_for_manifest(
             auth,
             m,
+            binding_sha256="c" * 64,
             query_dataset_sha256="a" * 64,
             annotation_dataset_sha256="b" * 64,
             approved_evidence_root=Path("/tmp/opencode/cortexroute-evidence-test"),
@@ -114,6 +117,7 @@ def test_authorization_rejects_manifest_checksum_mismatch() -> None:
         validate_authorization_for_manifest(
             auth,
             m,
+            binding_sha256="c" * 64,
             query_dataset_sha256="a" * 64,
             annotation_dataset_sha256="b" * 64,
             approved_evidence_root=Path("/tmp/opencode/cortexroute-evidence-test"),
@@ -128,6 +132,7 @@ def test_authorization_rejects_wrong_evidence_root() -> None:
         validate_authorization_for_manifest(
             auth,
             m,
+            binding_sha256="c" * 64,
             query_dataset_sha256="a" * 64,
             annotation_dataset_sha256="b" * 64,
             approved_evidence_root=Path("/tmp/opencode/other"),
@@ -142,6 +147,7 @@ def test_authorization_rejects_limits_exceeding_manifest() -> None:
         validate_authorization_for_manifest(
             auth,
             m,
+            binding_sha256="c" * 64,
             query_dataset_sha256="a" * 64,
             annotation_dataset_sha256="b" * 64,
             approved_evidence_root=Path("/tmp/opencode/cortexroute-evidence-test"),
@@ -156,6 +162,7 @@ def test_authorization_rejects_unapproved_warmups() -> None:
         validate_authorization_for_manifest(
             auth,
             m,
+            binding_sha256="c" * 64,
             query_dataset_sha256="a" * 64,
             annotation_dataset_sha256="b" * 64,
             approved_evidence_root=Path("/tmp/opencode/cortexroute-evidence-test"),

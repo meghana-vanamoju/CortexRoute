@@ -64,6 +64,7 @@ class ResearchExecutionAuthorization(HashedRecord):
     approver: str
     operator_confirmation: str
     manifest_sha256: str
+    binding_sha256: str
     query_dataset_sha256: str
     annotation_dataset_sha256: str
     allowed_provider_model_pairs: tuple[AuthorizedProviderModelPair, ...] = Field(min_length=1)
@@ -91,7 +92,12 @@ class ResearchExecutionAuthorization(HashedRecord):
             raise ValueError("operator_confirmation must be explicit exact confirmation token")
         return text
 
-    @field_validator("manifest_sha256", "query_dataset_sha256", "annotation_dataset_sha256")
+    @field_validator(
+        "manifest_sha256",
+        "binding_sha256",
+        "query_dataset_sha256",
+        "annotation_dataset_sha256",
+    )
     @classmethod
     def _sha(cls, value: Any, info: Any) -> str:
         return validate_sha256(value, info.field_name)
@@ -175,6 +181,7 @@ def validate_authorization_for_manifest(
     auth: ResearchExecutionAuthorization,
     manifest: ExperimentManifest,
     *,
+    binding_sha256: str,
     query_dataset_sha256: str,
     annotation_dataset_sha256: str,
     approved_evidence_root: Path,
@@ -189,6 +196,8 @@ def validate_authorization_for_manifest(
         raise AuthorizationError("Authorization is expired")
     if auth.manifest_sha256 != manifest.checksum_sha256:
         raise AuthorizationError("Manifest checksum mismatch")
+    if auth.binding_sha256 != validate_sha256(binding_sha256, "binding_sha256"):
+        raise AuthorizationError("Binding checksum mismatch")
     if auth.query_dataset_sha256 != validate_sha256(query_dataset_sha256, "query_dataset_sha256"):
         raise AuthorizationError("Query dataset checksum mismatch")
     if auth.annotation_dataset_sha256 != validate_sha256(

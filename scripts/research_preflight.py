@@ -49,6 +49,7 @@ def cmd_auth_inspect(args: argparse.Namespace) -> int:
                 "approval_id": auth.approval_id,
                 "expires_at_utc": auth.expires_at_utc.isoformat(),
                 "manifest_sha256": auth.manifest_sha256,
+                "binding_sha256": auth.binding_sha256,
                 "query_dataset_sha256": auth.query_dataset_sha256,
                 "annotation_dataset_sha256": auth.annotation_dataset_sha256,
                 "approved_evidence_root": auth.approved_evidence_root,

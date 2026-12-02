@@ -25,6 +25,7 @@ from cortexroute.research.harness.manifest_binding import (
     ExperimentInputBinding,
     ManifestBindingError,
     load_and_validate_bound_inputs,
+    sha256_file,
 )
 from cortexroute.research.schemas.common import SensitivityClass
 from cortexroute.research.schemas.manifest import ExperimentManifest
@@ -156,6 +157,7 @@ def run_offline_preflight(
             validate_authorization_for_manifest(
                 authorization,
                 manifest,
+                binding_sha256=binding.checksum_sha256,
                 query_dataset_sha256=binding.query_dataset_sha256,
                 annotation_dataset_sha256=binding.annotation_dataset_sha256,
                 approved_evidence_root=evidence_root,
@@ -215,7 +217,21 @@ def run_offline_preflight(
 
     # Pricing snapshot
     try:
-        snap = pricing_snapshot or load_pricing_snapshot(pricing_snapshot_path)
+        if pricing_snapshot is not None:
+            snap = pricing_snapshot
+        elif pricing_snapshot_path is not None:
+            ppath = Path(pricing_snapshot_path)
+            actual_sha = sha256_file(ppath)
+            if not binding.pricing_snapshot_sha256:
+                raise ValueError(
+                    "External pricing snapshot path not allowed without "
+                    "bound pricing_snapshot_sha256"
+                )
+            if actual_sha != binding.pricing_snapshot_sha256:
+                raise ValueError("Pricing snapshot checksum does not match binding")
+            snap = load_pricing_snapshot(ppath)
+        else:
+            snap = load_pricing_snapshot()
     except Exception as exc:  # noqa: BLE001
         issues.append(
             _issue("error", "pricing_snapshot_invalid", f"Pricing snapshot invalid: {exc}")

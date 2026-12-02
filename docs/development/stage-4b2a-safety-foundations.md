@@ -42,7 +42,7 @@ Limitations: advisory locks only; local admin/process can bypass; stale metadata
 
 Module: `src/cortexroute/research/harness/authorization.py`
 
-`ResearchExecutionAuthorization` (immutable, versioned, checksummed) binds approval identity/timestamps/expiry, manifest and dataset checksums, approved provider/model pairs, approved evidence root, request/input/output/cost limits, warm-up allowance, operator confirmation, and execution scope.
+`ResearchExecutionAuthorization` (immutable, versioned, checksummed) binds approval identity/timestamps/expiry, manifest checksum, binding checksum, dataset checksums, approved provider/model pairs, approved evidence root, request/input/output/cost limits, warm-up allowance, operator confirmation, and execution scope.
 
 Validation rejects missing/malformed/expired/not-yet-valid auth, checksum mismatches, invalid pairs, evidence root mismatch, limits exceeding manifest, invalid/contradictory budgets, unapproved warm-ups, missing confirmation. Revalidate immediately before every future dispatch.
 
@@ -80,7 +80,7 @@ Module: `src/cortexroute/research/harness/preflight.py`
 
 Validates manifest/binding/authorization integrity and scope, dataset/duplicate-review/validation report, provider/model allowlist, sensitivity metadata, pricing snapshot validity/freshness/usability, cost-bound availability, evidence storage eligibility, request/budget/warm-up limits, and static policy/lock prerequisites.
 
-No provider auth, no HTTP, no inference. Does not report provider currently available from historical evidence. Initial allowlist: `ollama/llama3.2:latest`, `groq/openai/gpt-oss-20b`; Qwen3/Gemini/OpenRouter deferred.
+No provider auth, no HTTP, no inference. Does not report provider currently available from historical evidence. External pricing snapshot paths are accepted only when their SHA-256 matches the bound `pricing_snapshot_sha256`. Initial allowlist: `ollama/llama3.2:latest`, `groq/openai/gpt-oss-20b`; Qwen3/Gemini/OpenRouter deferred.
 
 ## Groq cost-bound restriction
 
