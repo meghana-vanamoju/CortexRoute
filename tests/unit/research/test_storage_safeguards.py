@@ -4,6 +4,7 @@ import pytest
 
 from cortexroute.research.storage import (
     EvidenceStorageError,
+    atomic_write_text_immutable,
     atomic_write_text_safe,
     ensure_safe_child_path,
     validate_external_evidence_dir,
@@ -63,3 +64,16 @@ def test_atomic_write_text_safe_refuses_symlink(tmp_path: Path) -> None:
     link.symlink_to(target)
     with pytest.raises(EvidenceStorageError):
         atomic_write_text_safe(link, "y")
+
+
+def test_atomic_write_text_immutable_refuses_overwrite(tmp_path: Path) -> None:
+    p = tmp_path / "artifact.json"
+    atomic_write_text_immutable(p, "one")
+    with pytest.raises(EvidenceStorageError, match="overwrite"):
+        atomic_write_text_immutable(p, "two")
+
+
+def test_atomic_write_text_safe_sets_permissions(tmp_path: Path) -> None:
+    p = tmp_path / "artifact.json"
+    atomic_write_text_safe(p, "ok")
+    assert (p.stat().st_mode & 0o777) == 0o600
