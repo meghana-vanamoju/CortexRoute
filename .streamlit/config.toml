@@ -1,0 +1,7 @@
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+font = "sans-serif"
+baseRadius = "0.5rem"

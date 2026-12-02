@@ -1,0 +1,19 @@
+{
+  "name": "default-synthetic-dev",
+  "dataset_version": "synthetic-dev-v1",
+  "evidence_mode": "simulated",
+  "preference": "balanced",
+  "seed": 42,
+  "fixed_model": "ollama/llama3.2:latest",
+  "queries": [
+    "What is 2+2?",
+    "Write a Python function to reverse a string",
+    "Compare REST and GraphQL trade-offs for a mobile app",
+    "Explain why quicksort is O(n log n) on average",
+    "Summarize the benefits of unit testing in software engineering"
+  ],
+  "fixed_models": [
+    "ollama/llama3.2:latest",
+    "groq/openai/gpt-oss-20b"
+  ]
+}

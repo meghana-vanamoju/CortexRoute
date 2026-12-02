@@ -1,0 +1,556 @@
+{
+  "schema_version": "1.0",
+  "registry_version": "v1",
+  "generated_at": "2026-11-29",
+  "provider_metadata_version": "v1",
+  "models": [
+    {
+      "model_key": "simulation/mock-echo-v1",
+      "provider": "simulation",
+      "provider_model_id": "mock-echo-v1",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://github.com/meghana-vanamoju/CortexRoute/blob/develop/docs/decisions/0005-stage-3-registry-and-providers.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "simulated"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": false,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "simulated",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://github.com/meghana-vanamoju/CortexRoute/blob/develop/docs/decisions/0005-stage-3-registry-and-providers.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": null,
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "ollama/llama3.2:latest",
+      "provider": "ollama",
+      "provider_model_id": "llama3.2:latest",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://docs.ollama.com/api-reference/show-model-details.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "locally-observed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": false,
+        "locally_observed": true,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "locally-observed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://docs.ollama.com/api/chat.md",
+        "https://docs.ollama.com/api-reference/show-model-details.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "ollama/qwen3:8b",
+      "provider": "ollama",
+      "provider_model_id": "qwen3:8b",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://docs.ollama.com/api/chat.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "locally-observed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": false,
+        "locally_observed": true,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "locally-observed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://docs.ollama.com/api/chat.md",
+        "https://docs.ollama.com/api/tags.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "groq/llama-3.1-8b-instant",
+      "provider": "groq",
+      "provider_model_id": "llama-3.1-8b-instant",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://console.groq.com/docs/text-chat.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://console.groq.com/docs/models.md",
+        "https://console.groq.com/docs/text-chat.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "groq/llama-3.3-70b-versatile",
+      "provider": "groq",
+      "provider_model_id": "llama-3.3-70b-versatile",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://console.groq.com/docs/models.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://console.groq.com/docs/models.md",
+        "https://console.groq.com/docs/api-reference.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "gemini/gemini-4-carbon",
+      "provider": "gemini",
+      "provider_model_id": "gemini-4-carbon",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://aistudio.google.com/api-reference/generate-content/generate-content.md?api-version=v1",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://aistudio.google.com/docs/models.md",
+        "https://aistudio.google.com/api-reference/generate-content/generate-content.md?api-version=v1"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "gemini/gemini-4-hydrogen",
+      "provider": "gemini",
+      "provider_model_id": "gemini-4-hydrogen",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://aistudio.google.com/docs/models.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://aistudio.google.com/docs/models.md",
+        "https://aistudio.google.com/docs/api-key.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "openrouter/meta-llama/llama-3.1-8b-instruct",
+      "provider": "openrouter",
+      "provider_model_id": "meta-llama/llama-3.1-8b-instruct",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://openrouter.ai/docs/api_reference/models.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://openrouter.ai/api/v1/models",
+        "https://openrouter.ai/docs/api_reference/models.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "openrouter/openai/gpt-oss-20b",
+      "provider": "openrouter",
+      "provider_model_id": "openai/gpt-oss-20b",
+      "model_revision": null,
+      "context_window_tokens": null,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": false,
+        "max_context_tokens": null,
+        "max_output_tokens": null,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://openrouter.ai/api/v1/models",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://openrouter.ai/api/v1/models",
+        "https://openrouter.ai/docs/guides/routing/provider-selection.md"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "provider": "groq",
+      "model_revision": null,
+      "context_window_tokens": 131072,
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0",
+      "model_key": "groq/openai/gpt-oss-20b",
+      "provider_model_id": "openai/gpt-oss-20b",
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": true,
+        "supports_json_mode": true,
+        "max_context_tokens": 131072,
+        "max_output_tokens": 65536,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://console.groq.com/docs/model/openai/gpt-oss-20b.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "source_urls": [
+        "https://console.groq.com/docs/models.md",
+        "https://console.groq.com/docs/model/openai/gpt-oss-20b.md"
+      ]
+    },
+    {
+      "provider": "groq",
+      "model_revision": null,
+      "context_window_tokens": 131072,
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0",
+      "model_key": "groq/openai/gpt-oss-120b",
+      "provider_model_id": "openai/gpt-oss-120b",
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": true,
+        "supports_json_mode": true,
+        "max_context_tokens": 131072,
+        "max_output_tokens": 65536,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://console.groq.com/docs/model/openai/gpt-oss-120b.md",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "source_urls": [
+        "https://console.groq.com/docs/models.md",
+        "https://console.groq.com/docs/model/openai/gpt-oss-120b.md"
+      ]
+    },
+    {
+      "model_key": "gemini/gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "provider_model_id": "gemini-3.5-flash-lite",
+      "model_revision": null,
+      "context_window_tokens": 1048576,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": true,
+        "max_context_tokens": 1048576,
+        "max_output_tokens": 65536,
+        "modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "source_url": "https://ai.google.dev/gemini-api/docs/models",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://ai.google.dev/gemini-api/docs/models",
+        "https://ai.google.dev/gemini-api/docs/pricing"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    },
+    {
+      "model_key": "openrouter/google/gemma-4-26b-a4b-it:free",
+      "provider": "openrouter",
+      "provider_model_id": "google/gemma-4-26b-a4b-it:free",
+      "model_revision": null,
+      "context_window_tokens": 262144,
+      "capabilities": {
+        "supports_text_generation": true,
+        "supports_system_messages": true,
+        "supports_temperature": true,
+        "supports_max_output_tokens": true,
+        "supports_tools": false,
+        "supports_json_mode": true,
+        "max_context_tokens": 262144,
+        "max_output_tokens": 65536,
+        "modalities": [
+          "text"
+        ],
+        "source_url": "https://openrouter.ai/api/v1/models",
+        "retrieved_at": "2026-11-29",
+        "evidence_source": "catalog-listed"
+      },
+      "evidence": {
+        "configured": true,
+        "catalog_listed": true,
+        "locally_observed": false,
+        "account_accessible": false,
+        "inference_verified": false,
+        "evidence_source": "catalog-listed",
+        "quality_evidence_ref": null,
+        "reliability_evidence_ref": null
+      },
+      "pricing_snapshot_id": null,
+      "provider_metadata_version": "v1",
+      "source_urls": [
+        "https://openrouter.ai/api/v1/models",
+        "https://openrouter.ai/api/v1/models/google/gemma-4-26b-a4b-it:free/endpoints"
+      ],
+      "retrieved_at": "2026-11-29",
+      "last_verified_at": "2026-11-29",
+      "registry_schema_version": "1.0"
+    }
+  ]
+}

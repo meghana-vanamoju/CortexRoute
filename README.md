@@ -2,9 +2,9 @@
 
 > **Document type:** Master engineering blueprint. This README is not an academic report, literature review, or experimental results paper.
 >
-> **Current stage:** Stage 0 repository initialization files have been created in the working tree. Application implementation is not started.
+> **Current stage:** `[Implemented]` Stage 0 repository initialization, Stage 1 requirements/technical feasibility, Stage 2 project foundation, and Stage 3A/3B verification infrastructure. Stage 3B real-inference evidence is limited to successful local Ollama Llama 3.2 and Groq GPT-OSS 20B verification observations; OpenRouter had a failed real attempt (rate-limited), Gemini remains deferred on thinking-token cost bounds, and Qwen 3 8B remains deferred on hardware resource constraints. No further real inference is authorized; Stage 4 is not started.
 >
-> **Repository state:** The three approved Stage 0 files are untracked until the first commit is explicitly approved. No dependencies, models, datasets, providers, or benchmarks have been installed or configured.
+> **Repository state:** Stage 0 files and Stage 1 records are committed. Stage 2 contains the isolated locked environment, typed configuration, structured logging, minimal FastAPI foundation, quality checks, and CI workflow. Findings are recorded in [docs/feasibility/README.md](docs/feasibility/README.md), [docs/decisions/README.md](docs/decisions/README.md), and [docs/development/README.md](docs/development/README.md). No `.env` was created, no dataset or model was downloaded, no credential was configured, and no inference was executed.
 
 ## Document conventions
 
@@ -22,6 +22,8 @@ This document uses explicit status labels to avoid presenting planned work as co
 | `[Human Validated]` | Score or label confirmed by a documented human review process. |
 | `[Simulated]` | Synthetic data or mock-provider output used only for pipeline validation. |
 | `[Not Started]` | Planned but not yet implemented. |
+
+Stage 1 evidence labels (`[Observed]`, `[Documentation-Verified]`, `[Import-Verified]`, `[Estimated]`, `[Simulated]`) are defined in [docs/feasibility/README.md](docs/feasibility/README.md).
 
 Research integrity rule: no result, citation, novelty claim, comparison, or improvement is asserted in this README unless it has been independently validated and preserved as an experiment artifact. At present, no such results exist.
 
@@ -67,6 +69,31 @@ Research integrity rule: no result, citation, novelty claim, comparison, or impr
 38. [Current project status](#38-current-project-status)
 
 ---
+
+## Current MVP quick start (simulation-only)
+
+Dashboard redesign (feature/ui-redesign): shared design system in `src/cortexroute/dashboard/design.py`, light/dark themes via sidebar toggle + `?theme=` query param, theme-aware charts/tables/controls. See `docs/development/stage-ui-redesign-validation.md`.
+
+> **Simulation default.** No real provider requests, no API keys, no paid inference, no model downloads required.
+
+```bash
+uv sync --locked --all-extras --dev
+
+# Terminal 1 - FastAPI backend (http://127.0.0.1:8000, docs at /docs)
+uv run uvicorn cortexroute.api.app:create_app --factory --host 127.0.0.1 --port 8000
+
+# Terminal 2 - Streamlit dashboard (http://127.0.0.1:8501)
+uv run streamlit run src/cortexroute/dashboard/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Convenience scripts: `./scripts/start_backend.sh`, `./scripts/start_dashboard.sh`.
+
+Runtime SQLite DB (gitignored): `data/runtime/cortexroute.db`.
+
+The dashboard opens in dark mode. Use the sidebar theme switch to change appearance;
+the selection is retained in the browser URL and across Streamlit reruns/navigation.
+The seven pages are Overview, AI Playground, Routing Inspector, Model Registry,
+Benchmark Lab, Analytics, and Request History.
 
 ## 1. Project overview
 
@@ -189,7 +216,7 @@ Design principles:
 - Routing decisions do not perform provider calls directly.
 - Provider adapters do not make routing decisions.
 - Execution telemetry is collected as early as Stage 3, not deferred until after ML training.
-- The stack is provisional until feasibility verification in Stage 1.
+- Stack decisions are recorded after Stage 1 verification; remaining items are provisional until isolated testing in Stage 2. See [docs/feasibility/technology-stack.md](docs/feasibility/technology-stack.md).
 - Live provider calls, adaptive routing, and raw request/response logging are disabled by default.
 
 ---
@@ -298,23 +325,25 @@ Numeric latency and accuracy thresholds are `[Pending Decision]` and will be set
 
 ## 12. Proposed technology stack and rationale
 
-The stack is provisional. Package versions and compatibility with Python 3.13.5 must be verified in Stage 1. No dependencies are installed in Stage 0.
+Stage 1 recorded the observed host, package versions, and compatibility status in [docs/feasibility/environment.md](docs/feasibility/environment.md) and [docs/feasibility/technology-stack.md](docs/feasibility/technology-stack.md). No dependency was installed by this project. Versions below are observations from the global interpreter, not approved project pins; final pins are deferred until isolated compatibility testing.
 
-| Technology | Proposed use | Rationale | Status |
+| Technology | Proposed use | Rationale | Stage 1 status |
 |---|---|---|---|
-| Python 3.13.5 | Primary implementation language. | Confirmed available in the current environment. | Available; dependency compatibility `[Pending Verification]` |
-| FastAPI | Backend API. | Lightweight, typed request models, suitable for local service and testing. | `[Proposed]` |
-| scikit-learn | Classical ML classifiers, preprocessing, metrics. | Appropriate for tabular query features and algorithm comparison. | `[Proposed]` |
-| NumPy / Pandas | Data manipulation and numerical operations. | Common baseline for dataset and feature work. | `[Proposed]` |
-| SQLite | Local application state, metrics, and run metadata. | Simple, file-based, no separate server required. | `[Proposed]` |
-| Streamlit | Interactive dashboard. | Fast development for research analytics. | `[Proposed]` |
-| Plotly | Dashboard charts. | Interactive plots for trade-off analysis. | `[Proposed]` |
-| pytest | Automated tests. | Clear, widely used Python test framework. | `[Proposed]` |
-| Ollama | Optional local model integration. | Potential local provider; availability and performance unverified. | `[Optional]` |
-| Groq / Gemini / OpenRouter | Optional cloud providers. | Potential provider diversity; credentials, pricing, and access are not assumed. | `[Optional]` |
+| Python 3.13.5 | Primary implementation language. | Confirmed available in the current environment. | `[Observed]`; provisional baseline, isolated compatibility `[Pending Verification]` |
+| uv 0.11.29 | Dependency management and locking. | Already available; isolated environments and lockfiles. | `[Observed]`; preferred tool, workflow `[Pending Verification]` |
+| FastAPI 0.143.1 | Backend API. | Lightweight, typed request models, suitable for local service and testing. | `[Import-Verified]`; role provisional |
+| scikit-learn | Classical ML classifiers, preprocessing, metrics. | Appropriate for tabular query features and algorithm comparison. | `[Unverified]` not installed; provisional |
+| NumPy 2.5.2 / pandas 3.0.5 | Data manipulation and numerical operations. | Common baseline for dataset and feature work. | `[Import-Verified]`; NumPy conflicts with observed SciPy |
+| SciPy 1.15.3 | Optional numerical routines. | Sometimes required by ML utilities. | `[Import-Verified]`; incompatible with NumPy 2.5.2, optional |
+| SQLite 3.46.1 | Local application state, metrics, and run metadata. | Simple, file-based, no separate server required. | `[Import-Verified]` module and `[Observed]` CLI |
+| Streamlit | Interactive dashboard. | Fast development for research analytics. | `[Unverified]` not installed; provisional |
+| Plotly 5.20.0 | Dashboard charts. | Interactive plots for trade-off analysis. | `[Import-Verified]` |
+| pytest 9.1.1 | Automated tests. | Clear, widely used Python test framework. | `[Import-Verified]` |
+| Ollama 0.32.0 | Primary local development provider. | Local API reachable; two models installed. | `[Observed]`; performance `[Unverified]` |
+| Groq / Gemini / OpenRouter | Optional cloud providers. | Potential provider diversity; credentials, pricing, and access are not assumed. | `[Documentation-Verified]` catalogs only; entitlement `[Unverified]` |
 | Git / GitHub | Version control and collaboration. | Repository already configured remotely. | In use |
 
-Premature commitments are avoided. Migration tooling, semantic embeddings, vector stores, orchestration systems, containerization, and deployment infrastructure are `[Pending Decision]` and will be introduced only if Stage 1 and later stages justify them.
+Premature commitments are avoided. Migration tooling, semantic embeddings, vector stores, orchestration systems, containerization, and deployment infrastructure are `[Pending Decision]`; Stage 1 did not approve them and later stages must justify them.
 
 ---
 
@@ -806,20 +835,29 @@ API rules:
 
 ## 25. Frontend and dashboard architecture
 
-Streamlit and Plotly are proposed for a research analytics dashboard. The dashboard is a read-only consumer of backend-owned data.
+Streamlit and Plotly provide a research and observability dashboard. Operational
+metrics and execution records are read from the backend; model-development
+comparisons are shown separately from simulated execution telemetry.
 
-Planned pages `[Planned]`:
+Implemented pages:
 
 | Page | Purpose |
 |---|---|
-| Overview | Run status, evidence counts, provider health, and current configuration mode. |
-| Routing Explorer | Inspect a decision, candidate list, explanation, and selected strategy. |
-| Query Analytics | Task and complexity distributions, feature summaries, duplicate groups. |
-| Model Comparison | Quality, cost, latency, reliability, and suitability views by model. |
-| Trade-off Analysis | Cost-quality-latency scatter plots and constrained comparisons. |
-| Reliability and Fallback | Failures, timeouts, retries, fallback paths, and success rates. |
-| Benchmark Runs | Run metadata, seeds, manifests, checksums, and approved summaries. |
-| Data Integrity | Split independence, leakage checks, evidence classes, and manifest versions. |
+| Overview | Request totals, latency, estimated cost, recent token/fallback data, model/strategy distributions, and backend status. |
+| AI Playground | Simulation-only query execution with routing metadata and retry/fallback history. |
+| Routing Inspector | Query features, eligible/excluded candidates, scores, confidence when supplied, and decision explanation. |
+| Model Registry | Provider-grouped model catalog, declared capabilities, verification provenance, and pricing references. |
+| Benchmark Lab | Bounded simulated strategy comparisons, retained benchmark runs, and downloadable JSON artifacts. |
+| Analytics | Persisted execution telemetry and separately labeled synthetic ML-development metrics/confusion matrices. |
+| Request History | Privacy-safe persisted request records, server-side filters, pagination, and execution details. |
+
+The saved EXP-3 Logistic Regression and Random Forest metrics are synthetic
+development evaluation only; they are not empirical routing accuracy or production
+performance evidence. The theme palette is defined centrally in the dashboard
+design components; `.streamlit/config.toml` only sets Streamlit's default
+baseline. The sidebar switch applies the selected palette to native controls,
+explanations, tables, and Plotly charts. Interactive control boundaries use a
+separate higher-contrast token; the subtler palette border remains for surfaces.
 
 Display rules:
 
@@ -1106,7 +1144,7 @@ CortexRoute/
 └── logs/                           # ignored
 ```
 
-Stage 0 currently contains only the first three files.
+Stage 0 initialization files are committed; Stage 1 feasibility records are committed under `docs/feasibility/` and `docs/decisions/`. Stage 2 currently tracks only the `src/cortexroute/` foundation, `tests/`, `pyproject.toml`, `uv.lock`, and the CI workflow shown above. The remaining directories are proposed for later stages and are not created as source directories in Stage 2.
 
 ---
 
@@ -1114,7 +1152,7 @@ Stage 0 currently contains only the first three files.
 
 Dependency corrections applied while retaining Stage 0–17 numbering:
 
-- Stage 3 now includes basic provider execution, response normalization, and minimal telemetry.
+- Stage 3 includes provider execution, response normalization, telemetry, and controlled verification infrastructure. Real-inference evidence is limited to the documented verification observations; it is not complete across all providers/models.
 - Stage 4 now includes the quality protocol, pilot benchmark harness, evidence collection, and experiment-driven suitability labeling.
 - Stage 7 trains and validates ML classifiers using appropriate experimental evidence from earlier stages.
 - Stage 8 calibrates multi-objective routing using training and validation evidence only.
@@ -1132,23 +1170,26 @@ Dependency corrections applied while retaining Stage 0–17 numbering:
 
 ### Stage 1 — Requirements and technical feasibility
 
+- **Status:** `[Implemented]` on 2026-11-29. Records: [docs/feasibility/README.md](docs/feasibility/README.md) and [docs/decisions/README.md](docs/decisions/README.md).
 - **Objectives:** Verify that the provisional stack and provider assumptions are feasible.
-- **Implementation tasks:** Check Python 3.13.5 package compatibility, provider SDK requirements, Ollama availability, credential policy, pricing data sources, dataset licensing, CPU-only performance limits, and local binding behavior.
+- **Implementation tasks completed:** Inspected the host, Python tooling and installed packages; checked provider documentation and model catalogs; verified local Ollama availability; recorded credential policy, dataset and licensing constraints, CPU-only limits, and local binding defaults.
 - **Dependencies:** Stage 0.
-- **Deliverables:** Feasibility report and decision log in `docs/decisions/`.
-- **Validation checks:** Each stack item marked verified, provisional, optional, or rejected. No provider credential assumed.
-- **Acceptance criteria:** Final dependency versions and provider feasibility decisions are documented before implementation depends on them.
+- **Deliverables:** Five feasibility documents and three architecture decision records.
+- **Validation checks:** Each stack item marked verified, provisional, optional, or rejected. No provider credential assumed. No inference, install, download, or application source change performed.
+- **Acceptance criteria:** Findings and provider feasibility are documented before implementation depends on them. Final dependency pins remain deferred to Stage 2; cloud feasibility remains `[Unverified]` pending credentials and approval.
 
 ### Stage 2 — Project foundation and environment setup
 
-- **Objectives:** Create the minimal software foundation.
-- **Implementation tasks:** Define package layout, configuration loading, logging, seeds, shared schemas, pytest setup, and basic project metadata.
+- **Status:** `[Implemented]` on 2026-11-29. Records: [docs/development/README.md](docs/development/README.md) and [ADR 0004](docs/decisions/0004-stage-2-foundation.md).
+- **Objectives:** Create the minimal, reproducible software foundation without starting deferred research components.
+- **Implementation tasks completed:** Defined the `src/cortexroute` package, Hatchling metadata and locked dependencies, typed settings preserving all `.env.example` variables, allowlisted structured logging and request context, a FastAPI factory with safe lifespan and `/health`, generic error envelopes, a loopback-only entry point, tests, and CI.
 - **Dependencies:** Stage 1 feasibility decisions.
-- **Deliverables:** `pyproject.toml` or equivalent, source skeleton, baseline tests.
-- **Validation checks:** Import, build, and test commands succeed in the approved environment.
-- **Acceptance criteria:** Mock-only test suite runs without network access or credentials.
+- **Deliverables:** `pyproject.toml`, `uv.lock`, source foundation, 40 tests, and `.github/workflows/ci.yml`.
+- **Validation checks:** `uv lock --check`, locked sync, Ruff formatting/lint, strict mypy, pytest with 90% coverage, `uv pip check`, `uv audit`, `uv build`, loopback `--check`, and CI all passed.
+- **Acceptance criteria:** The mock-only test suite runs without network access or credentials; only simulation execution is accepted; no provider, model, dataset, persistence, dashboard, or inference component was added.
+- **Deferred:** Provider adapters, model registry, shared domain schemas, seed application, persistence, dashboard, offline replay, live execution, ML training, and benchmarking remain `[Not Started]`.
 
-### Stage 3 — Model registry and provider integrations
+### Stage 3 — Model registry and provider integrations `[Implemented/In Progress - controlled verification]`
 
 - **Objectives:** Establish provider-neutral model metadata and basic execution capability.
 - **Implementation tasks:** Implement registry schema, provider adapter interface, mock provider, normalized response schema, failure taxonomy, basic provider execution, and minimal telemetry collection.
@@ -1331,9 +1372,10 @@ Commit policy:
 
 | Risk or limitation | Impact | Mitigation | Status |
 |---|---|---|---|
-| Python 3.13 package compatibility | Some libraries may lack compatible wheels. | Verify in Stage 1 before pinning versions. | `[Pending Verification]` |
-| No provider credentials assumed | Cloud experiments may be blocked. | Mock and offline replay first; record blocked experiments honestly. | `[Planned]` |
-| Ollama may be unavailable or CPU-only | Local execution may be slow or infeasible. | Treat Ollama as optional; record hardware and model versions. | `[Pending Verification]` |
+| Python 3.13 package compatibility | Some libraries may lack compatible wheels. | Isolated environment and lockfile; defer pins until compatibility tests pass. | `[Verified]` for Stage 2 dependencies on Python 3.13.5 |
+| SciPy / NumPy conflict | Observed global versions are incompatible (`scipy 1.15.3`, `numpy 2.5.2`). | Treat SciPy as optional; resolve explicitly in the isolated environment. | `[Observed]` global conflict; `[Verified]` exclusion from Stage 2 environment |
+| No provider credentials assumed | Cloud experiments may be blocked. | Simulation first; mock and offline replay; record blocked experiments honestly. | `[Observed]` no credentials; `[Planned]` mitigation |
+| Ollama may be unavailable or CPU-only | Local execution may be slow or infeasible. | Primary local provider with CPU-only baseline, bounded sequential runs, latency measured separately from cloud. | `[Observed]` service and models; performance `[Unverified]` |
 | Provider API and pricing drift | Results may become stale. | Version provider metadata and pricing snapshots. | `[Planned]` |
 | Data leakage | Inflated ML performance. | Group-aware splits, as-of features, frozen preprocessing, leakage tests. | `[Planned]` |
 | Small or narrow dataset | Weak generalization. | Document limitations, use uncertainty estimates, avoid overclaims. | `[Planned]` |
@@ -1421,24 +1463,27 @@ No future enhancement is assumed to be feasible or beneficial without evidence.
 
 ## 38. Current project status
 
-Current status after Stage 0 initialization:
+Current status after Stage 2 project foundation:
 
-- `[Implemented]` `README.md` has been created as the master engineering blueprint.
-- `[Implemented]` `.gitignore` has been created with scoped exclusions for generated, sensitive, and heavyweight artifacts.
-- `[Implemented]` `.env.example` has been created with safe placeholders and disabled-by-default live execution.
-- `[Not Started]` Application source code.
-- `[Not Started]` Dependency installation and version pinning.
+- `[Implemented]` Stage 0 initialization: `README.md`, `.gitignore`, and `.env.example` are committed.
+- `[Implemented]` Stage 0 Mermaid diagram rendering fix is merged; all five baseline diagrams are preserved.
+- `[Implemented]` Stage 1 feasibility records in [docs/feasibility/README.md](docs/feasibility/README.md): environment, technology stack, providers and models, research feasibility, and risks/limitations.
+- `[Implemented]` Stage 1 decision log in [docs/decisions/README.md](docs/decisions/README.md): dependency management, provider architecture, and execution/privacy.
+- `[Implemented]` Stage 2 foundation in [docs/development/README.md](docs/development/README.md): isolated Python 3.13.5 environment, locked dependencies, typed settings, structured logging, request context, minimal FastAPI application, tests, and CI.
+- `[Implemented]` Stage 2 decision record in [ADR 0004](docs/decisions/0004-stage-2-foundation.md), with verification recorded from local and CI runs.
+- `[Implemented]` Application foundation source under `src/cortexroute/`; dedicated 40-test suite at 90% coverage.
+- `[Implemented]` Backend health endpoint only; no database or persistence layer.
 - `[Not Started]` Model registry implementation.
-- `[Not Started]` Provider execution and telemetry.
+- `[Not Started]` Provider adapters, execution, and telemetry.
 - `[Not Started]` Dataset collection and manifests.
 - `[Not Started]` Feature engineering.
 - `[Not Started]` Routing strategies.
 - `[Not Started]` ML training.
 - `[Not Started]` Utility calibration.
-- `[Not Started]` Backend API and database.
 - `[Not Started]` Dashboard.
 - `[Not Started]` Benchmarks.
 - `[Not Started]` Adaptive routing.
+- `[Not Started]` Offline replay and live execution.
 - `[Not Started]` Academic report and presentation.
 
-There are no measured results, trained models, downloaded datasets, downloaded weights, configured credentials, or validated research findings at this time. The three Stage 0 files are present in the working tree and await review and explicit approval before the first commit.
+There are no trained models, downloaded datasets, downloaded weights, configured credentials in the repository, or validated research findings at this time. Stage 3B produced limited controlled verification observations: successful local Ollama `llama3.2:latest` and Groq `openai/gpt-oss-20b` inference-verified smoke checks, one failed real OpenRouter Gemma 4 attempt (rate-limited, `failed-real-attempt`), and deferred Gemini/Qwen paths. These are verification observations, not formal research benchmarks. Stage 4 dataset engineering and pilot evidence collection remain `[Not Started]` and require separate approval.

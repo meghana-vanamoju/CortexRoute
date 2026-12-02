@@ -1,0 +1,860 @@
+{
+  "generated_at_utc": "2026-12-01T15:13:36.176317+00:00",
+  "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+  "experiments": [
+    {
+      "experiment_id": "EXP-1",
+      "name": "Query feature extraction",
+      "dataset_version": "fixture-v1",
+      "evidence_mode": "synthetic_fixture_deterministic",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": null,
+      "sample_size": 24,
+      "measurement_units": {
+        "counts": "items/chars/words",
+        "indicators": "boolean"
+      },
+      "intent_distribution": {
+        "general_knowledge": 3,
+        "math_reasoning": 3,
+        "programming_debugging": 3,
+        "logical_reasoning": 3,
+        "summarization": 3,
+        "language_translation": 3,
+        "creative_writing": 3,
+        "instruction_following": 3
+      },
+      "complexity_distribution": {
+        "simple": 8,
+        "moderate": 8,
+        "complex": 8
+      },
+      "numeric_feature_distributions": {
+        "character_count": {
+          "min": 15.0,
+          "max": 231.0,
+          "mean": 112.08333333333333,
+          "median": 114.0
+        },
+        "word_count": {
+          "min": 4.0,
+          "max": 39.0,
+          "mean": 20.208333333333332,
+          "median": 19.5
+        },
+        "sentence_count": {
+          "min": 1.0,
+          "max": 6.0,
+          "mean": 1.7916666666666667,
+          "median": 1.0
+        },
+        "average_word_length": {
+          "min": 2.25,
+          "max": 5.7059,
+          "mean": 4.34675,
+          "median": 4.2867999999999995
+        },
+        "context_length": {
+          "min": 15.0,
+          "max": 231.0,
+          "mean": 112.08333333333333,
+          "median": 114.0
+        }
+      },
+      "boolean_feature_distributions": {
+        "question_indicator": {
+          "true": 8,
+          "false": 16
+        },
+        "mathematical_indicator": {
+          "true": 11,
+          "false": 13
+        },
+        "programming_indicator": {
+          "true": 7,
+          "false": 17
+        },
+        "reasoning_indicator": {
+          "true": 2,
+          "false": 22
+        },
+        "instruction_complexity_indicator": {
+          "true": 5,
+          "false": 19
+        },
+        "language_related_indicator": {
+          "true": 4,
+          "false": 20
+        }
+      },
+      "representative_examples": [
+        {
+          "query_id": "fx-q-001",
+          "intent": "general_knowledge",
+          "complexity": "simple",
+          "feature_version": "v1",
+          "character_count": 30,
+          "word_count": 6,
+          "sentence_count": 1,
+          "average_word_length": 4.0,
+          "question_indicator": true,
+          "mathematical_indicator": false,
+          "programming_indicator": false,
+          "reasoning_indicator": false,
+          "instruction_complexity_indicator": false,
+          "language_related_indicator": false,
+          "context_length": 30,
+          "estimated_query_complexity": "simple"
+        },
+        {
+          "query_id": "fx-q-002",
+          "intent": "general_knowledge",
+          "complexity": "moderate",
+          "feature_version": "v1",
+          "character_count": 97,
+          "word_count": 15,
+          "sentence_count": 1,
+          "average_word_length": 5.4,
+          "question_indicator": false,
+          "mathematical_indicator": false,
+          "programming_indicator": false,
+          "reasoning_indicator": false,
+          "instruction_complexity_indicator": false,
+          "language_related_indicator": false,
+          "context_length": 97,
+          "estimated_query_complexity": "simple"
+        },
+        {
+          "query_id": "fx-q-003",
+          "intent": "general_knowledge",
+          "complexity": "complex",
+          "feature_version": "v1",
+          "character_count": 120,
+          "word_count": 19,
+          "sentence_count": 1,
+          "average_word_length": 5.3158,
+          "question_indicator": false,
+          "mathematical_indicator": true,
+          "programming_indicator": false,
+          "reasoning_indicator": true,
+          "instruction_complexity_indicator": false,
+          "language_related_indicator": true,
+          "context_length": 120,
+          "estimated_query_complexity": "moderate"
+        }
+      ],
+      "limitations": [
+        "Fixtures are synthetic development fixtures; no empirical user query distribution claimed."
+      ]
+    },
+    {
+      "experiment_id": "EXP-2",
+      "name": "Routing strategy comparison",
+      "dataset_version": "fixture-v1",
+      "evidence_mode": "simulated",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": 42,
+      "sample_size": 24,
+      "config": {
+        "name": "exp2-fixtures",
+        "queries": [
+          "What is the capital of France?",
+          "Name three European countries and their capitals, and state which one has the largest population.",
+          "Compare the causes and short-term impacts of the French Revolution and the American Revolution in a structured response.",
+          "What is 17 * 6?",
+          "A store sells notebooks for $3 each and pens for $2 each. If Maria buys 4 notebooks and 5 pens, how much does she pay in total?",
+          "A train leaves City A at 9:00 AM traveling 60 km/h. Another train leaves City B, 300 km away, at 10:00 AM traveling toward City A at 90 km/h. At what time do they meet?",
+          "Write a Python function that returns the square of an integer.",
+          "Debug this Python function and explain the fix: def avg(nums): return sum(nums)/len(nums) when nums can be empty.",
+          "Write a Python function that checks whether a string is a valid JSON object with keys \"name\" (string) and \"age\" (positive integer), returning True or False.",
+          "If all cats are mammals and Luna is a cat, is Luna a mammal?",
+          "Three boxes are labeled Apples, Oranges, and Mixed. Every label is wrong. You may pick one fruit from one box. Which box do you pick from to correctly label all boxes?",
+          "Five people sit in a row. A is left of B. C is right of B but left of D. E is at one end. D is not at the right end. Determine the seating order.",
+          "Summarize in one sentence: The sky was cloudy all morning, but by afternoon the sun appeared and temperatures rose.",
+          "Summarize the following in 2-3 bullet points: Renewable energy sources like solar and wind reduce emissions but can be intermittent. Storage and grid upgrades help manage variability. Policy and investment influence adoption rates.",
+          "Provide a concise structured summary with sections \"Main claim\", \"Evidence\", and \"Limitation\" for: A study found that daily walking improved mood in participants over eight weeks, but the sample was small and self-reported.",
+          "Translate to Spanish: \"Good morning, how are you?\"",
+          "Translate to French and preserve the polite tone: \"Could you please send me the report by tomorrow afternoon?\"",
+          "Translate to German and keep the meaning clear: \"Although the project was delayed, the team delivered a reliable result because they prioritized quality over speed.\"",
+          "Write a two-line poem about rain.",
+          "Write a short paragraph (4-5 sentences) describing a quiet library at dusk in a calm tone.",
+          "Write a short story opening (120-160 words) that includes a lighthouse, a lost key, and a sense of hope, without using violence.",
+          "Reply with exactly three words: blue circle ready.",
+          "Return a JSON object with keys \"task\" and \"status\" where task is \"backup\" and status is \"done\". Return only JSON.",
+          "Produce a markdown list with exactly 4 items. Each item must start with a verb. Do not include any headings or extra text."
+        ],
+        "preference": "balanced",
+        "seed": 42,
+        "fixed_model": "ollama/llama3.2:latest",
+        "fixed_models": null,
+        "max_retries": 1,
+        "max_fallbacks": 2,
+        "deadline_seconds": 10.0,
+        "evidence_mode": "simulated",
+        "dataset_version": "fixture-v1"
+      },
+      "measurement_units": {
+        "latency": "ms (simulated provider latency + local software overhead; separated in per-query where available)",
+        "cost": "USD (estimated/synthetic only)",
+        "tokens": "tokens"
+      },
+      "strategy_summaries": {
+        "fixed_local": {
+          "total": 24,
+          "success_count": 24,
+          "failure_count": 0,
+          "success_rate": 1.0,
+          "fallback_count": 0,
+          "latency_ms": {
+            "avg": 0.3457736250614592,
+            "median": 0.33158599990201765,
+            "p95": 0.4245616503794736
+          },
+          "estimated_cost_usd": {
+            "avg": 1.25e-07,
+            "median": 0.0,
+            "p95": 1e-06,
+            "total": 3e-06
+          },
+          "token_usage": {
+            "avg": 303.1666666666667,
+            "median": 271.5,
+            "p95": 549.25,
+            "total": 7276
+          },
+          "model_selection_distribution": {
+            "ollama/llama3.2:latest": 24
+          },
+          "evidence_mode": "simulated",
+          "relative_vs_fixed_baseline": {
+            "latency_avg_delta_ms": 0.0,
+            "cost_avg_delta_usd": 0.0,
+            "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
+          }
+        },
+        "rule_based": {
+          "total": 24,
+          "success_count": 24,
+          "failure_count": 0,
+          "success_rate": 1.0,
+          "fallback_count": 0,
+          "latency_ms": {
+            "avg": 0.2932351666989537,
+            "median": 0.28655899996010703,
+            "p95": 0.35760879950430535
+          },
+          "estimated_cost_usd": {
+            "avg": 8.333333333333333e-08,
+            "median": 0.0,
+            "p95": 8.499999999999978e-07,
+            "total": 2e-06
+          },
+          "token_usage": {
+            "avg": 340.5,
+            "median": 351.0,
+            "p95": 510.24999999999994,
+            "total": 8172
+          },
+          "model_selection_distribution": {
+            "ollama/llama3.2:latest": 5,
+            "groq/openai/gpt-oss-20b": 19
+          },
+          "evidence_mode": "simulated",
+          "relative_vs_fixed_baseline": {
+            "latency_avg_delta_ms": -0.05253845836250548,
+            "cost_avg_delta_usd": -4.166666666666667e-08,
+            "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
+          }
+        },
+        "ml": {
+          "total": 24,
+          "success_count": 24,
+          "failure_count": 0,
+          "success_rate": 1.0,
+          "fallback_count": 0,
+          "latency_ms": {
+            "avg": 0.9698048332135537,
+            "median": 0.9353029995509132,
+            "p95": 1.160685049762833
+          },
+          "estimated_cost_usd": {
+            "avg": 4.166666666666666e-08,
+            "median": 0.0,
+            "p95": 0.0,
+            "total": 1e-06
+          },
+          "token_usage": {
+            "avg": 311.5416666666667,
+            "median": 303.5,
+            "p95": 488.54999999999995,
+            "total": 7477
+          },
+          "model_selection_distribution": {
+            "groq/openai/gpt-oss-20b": 23,
+            "ollama/llama3.2:latest": 1
+          },
+          "evidence_mode": "simulated",
+          "relative_vs_fixed_baseline": {
+            "latency_avg_delta_ms": 0.6240312081520945,
+            "cost_avg_delta_usd": -8.333333333333334e-08,
+            "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
+          }
+        },
+        "multi_objective": {
+          "total": 24,
+          "success_count": 24,
+          "failure_count": 0,
+          "success_rate": 1.0,
+          "fallback_count": 0,
+          "latency_ms": {
+            "avg": 0.9217012917209407,
+            "median": 0.8967190001385461,
+            "p95": 1.1539219503902132
+          },
+          "estimated_cost_usd": {
+            "avg": 4.166666666666666e-08,
+            "median": 0.0,
+            "p95": 0.0,
+            "total": 1e-06
+          },
+          "token_usage": {
+            "avg": 311.5416666666667,
+            "median": 303.5,
+            "p95": 488.54999999999995,
+            "total": 7477
+          },
+          "model_selection_distribution": {
+            "groq/openai/gpt-oss-20b": 23,
+            "ollama/llama3.2:latest": 1
+          },
+          "evidence_mode": "simulated",
+          "relative_vs_fixed_baseline": {
+            "latency_avg_delta_ms": 0.5759276666594815,
+            "cost_avg_delta_usd": -8.333333333333334e-08,
+            "note": "Simulated metrics only; not real-world cost savings or inference acceleration."
+          }
+        }
+      },
+      "artifact_paths": {
+        "json": "/home/meghana/Documents/CortexRoute/docs/experiments/artifacts/b-20261201T151335Z-exp2-fixtures.json",
+        "csv": "/home/meghana/Documents/CortexRoute/docs/experiments/artifacts/b-20261201T151335Z-exp2-fixtures.csv"
+      },
+      "limitations": [
+        "Simulation-only; no real provider requests or real inference latency.",
+        "Synthetic/estimated costs; unknown costs are not converted to zero.",
+        "No response quality scoring fabricated.",
+        "Training samples are not independent held-out evaluation data.",
+        "Stage 4B empirical research pending."
+      ]
+    },
+    {
+      "experiment_id": "EXP-3",
+      "name": "ML development evaluation",
+      "dataset_version": "routing-dev-synthetic-v1",
+      "evidence_mode": "simulated_synthetic_training",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": 42,
+      "sample_size": 45,
+      "dataset_provenance": "synthetic_development_only_rule_derived; empirical=false",
+      "class_distribution": {
+        "ollama/llama3.2:latest": 20,
+        "groq/openai/gpt-oss-20b": 25
+      },
+      "split_sizes": {
+        "train": 31,
+        "validation": 7,
+        "test": 7
+      },
+      "logistic_regression": {
+        "algorithm": "logistic_regression",
+        "accuracy": 0.8571428571428571,
+        "precision_macro": 0.9,
+        "recall_macro": 0.8333333333333333,
+        "f1_macro": 0.8444444444444444,
+        "confusion_matrix": [
+          [
+            4,
+            0
+          ],
+          [
+            1,
+            2
+          ]
+        ],
+        "labels": [
+          "groq/openai/gpt-oss-20b",
+          "ollama/llama3.2:latest"
+        ]
+      },
+      "random_forest_comparison": {
+        "algorithm": "random_forest",
+        "accuracy": 1.0,
+        "precision_macro": 1.0,
+        "recall_macro": 1.0,
+        "f1_macro": 1.0,
+        "confusion_matrix": [
+          [
+            4,
+            0
+          ],
+          [
+            0,
+            3
+          ]
+        ],
+        "labels": [
+          "groq/openai/gpt-oss-20b",
+          "ollama/llama3.2:latest"
+        ]
+      },
+      "measurement_units": {
+        "metrics": "ratio [0,1]",
+        "confusion_matrix": "count"
+      },
+      "limitations": [
+        "Synthetic rule-derived labels; not empirical routing accuracy.",
+        "Small test set (7 samples).",
+        "Train/val/test split is stratified random, not group-aware by query group IDs.",
+        "No tuning on held-out test set.",
+        "Stage 4B empirical research pending."
+      ]
+    },
+    {
+      "experiment_id": "EXP-4",
+      "name": "Optimization preference comparison",
+      "dataset_version": "fixture-v1",
+      "evidence_mode": "simulated",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": 42,
+      "sample_size": 24,
+      "measurement_units": {
+        "selections": "count"
+      },
+      "selection_distributions": {
+        "speed_optimized": {
+          "groq/openai/gpt-oss-20b": 24
+        },
+        "cost_optimized": {
+          "ollama/llama3.2:latest": 24
+        },
+        "balanced": {
+          "groq/openai/gpt-oss-20b": 23,
+          "ollama/llama3.2:latest": 1
+        }
+      },
+      "identical_decisions": 0,
+      "different_decisions": 24,
+      "per_query": [
+        {
+          "query": "What is the capital of France?",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Name three European countries and their capitals, and state which one has the la",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Compare the causes and short-term impacts of the French Revolution and the Ameri",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "What is 17 * 6?",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "ollama/llama3.2:latest",
+          "identical": false
+        },
+        {
+          "query": "A store sells notebooks for $3 each and pens for $2 each. If Maria buys 4 notebo",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "A train leaves City A at 9:00 AM traveling 60 km/h. Another train leaves City B,",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Write a Python function that returns the square of an integer.",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Debug this Python function and explain the fix: def avg(nums): return sum(nums)/",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Write a Python function that checks whether a string is a valid JSON object with",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "If all cats are mammals and Luna is a cat, is Luna a mammal?",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Three boxes are labeled Apples, Oranges, and Mixed. Every label is wrong. You ma",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Five people sit in a row. A is left of B. C is right of B but left of D. E is at",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Summarize in one sentence: The sky was cloudy all morning, but by afternoon the ",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Summarize the following in 2-3 bullet points: Renewable energy sources like sola",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Provide a concise structured summary with sections \"Main claim\", \"Evidence\", and",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Translate to Spanish: \"Good morning, how are you?\"",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Translate to French and preserve the polite tone: \"Could you please send me the ",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Translate to German and keep the meaning clear: \"Although the project was delaye",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Write a two-line poem about rain.",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Write a short paragraph (4-5 sentences) describing a quiet library at dusk in a ",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Write a short story opening (120-160 words) that includes a lighthouse, a lost k",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Reply with exactly three words: blue circle ready.",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Return a JSON object with keys \"task\" and \"status\" where task is \"backup\" and st",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        },
+        {
+          "query": "Produce a markdown list with exactly 4 items. Each item must start with a verb. ",
+          "speed": "groq/openai/gpt-oss-20b",
+          "cost": "ollama/llama3.2:latest",
+          "balanced": "groq/openai/gpt-oss-20b",
+          "identical": false
+        }
+      ],
+      "limitations": [
+        "Simulated/heuristic objective scores; no real cost/latency measurements.",
+        "Stage 4B empirical research pending."
+      ]
+    },
+    {
+      "experiment_id": "EXP-5",
+      "name": "Failure resilience",
+      "dataset_version": "n/a",
+      "evidence_mode": "simulated_deterministic_failure_injection",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": 42,
+      "sample_size": 8,
+      "measurement_units": {
+        "attempts": "count",
+        "fallbacks": "count"
+      },
+      "cases": {
+        "successful_execution": {
+          "success": true,
+          "status": "success",
+          "selected_model": "groq/openai/gpt-oss-20b",
+          "attempts": 1,
+          "fallbacks": 0
+        },
+        "retry_followed_by_success": {
+          "success": true,
+          "status": "success",
+          "attempts": [
+            {
+              "attempt": 1,
+              "model_key": "groq/openai/gpt-oss-20b",
+              "retry": 0,
+              "status": "failure",
+              "error_code": "timeout",
+              "error_message": "ProviderInvocationError",
+              "latency_ms": 0.22188900038599968
+            },
+            {
+              "attempt": 2,
+              "model_key": "groq/openai/gpt-oss-20b",
+              "provider": "groq",
+              "retry": 1,
+              "status": "success",
+              "latency_ms": 0.368533000255411,
+              "evidence_source": "simulated"
+            }
+          ],
+          "fallbacks": []
+        },
+        "primary_failure_followed_by_successful_fallback": {
+          "success": true,
+          "status": "success",
+          "attempts": [
+            {
+              "attempt": 1,
+              "model_key": "groq/openai/gpt-oss-20b",
+              "retry": 0,
+              "status": "failure",
+              "error_code": "unknown_provider_error",
+              "error_message": "ProviderInvocationError",
+              "latency_ms": 0.1757099998940248
+            },
+            {
+              "attempt": 2,
+              "model_key": "groq/openai/gpt-oss-20b",
+              "retry": 1,
+              "status": "failure",
+              "error_code": "unknown_provider_error",
+              "error_message": "ProviderInvocationError",
+              "latency_ms": 0.26683599935495295
+            },
+            {
+              "attempt": 3,
+              "model_key": "ollama/llama3.2:latest",
+              "provider": "ollama",
+              "retry": 0,
+              "status": "success",
+              "latency_ms": 0.3983099995821249,
+              "evidence_source": "simulated"
+            }
+          ],
+          "fallbacks": [
+            {
+              "from": "groq/openai/gpt-oss-20b",
+              "to": "ollama/llama3.2:latest",
+              "reason": "unknown_provider_error"
+            }
+          ]
+        },
+        "retry_exhaustion": {
+          "success": false,
+          "status": "failure",
+          "error_code": "timeout",
+          "attempts": 2,
+          "fallbacks": 0
+        },
+        "fallback_exhaustion": {
+          "success": false,
+          "status": "failure",
+          "error_code": "timeout",
+          "attempts": 2,
+          "fallbacks": 1
+        },
+        "unavailable_models": {
+          "success": false,
+          "status": "failure",
+          "error_code": "no_eligible_model",
+          "selected_model": null
+        },
+        "deadline_exceeded": {
+          "success": false,
+          "status": "failure",
+          "error_code": "deadline_exceeded"
+        },
+        "invalid_provider_response": {
+          "success": false,
+          "status": "failure",
+          "error_code": "invalid_response",
+          "attempts": 2,
+          "fallbacks": 1
+        }
+      },
+      "limitations": [
+        "Deterministic simulation-only failure injection; no real provider faults.",
+        "Production safety boundaries not weakened."
+      ]
+    },
+    {
+      "experiment_id": "EXP-6",
+      "name": "Application performance",
+      "dataset_version": "fixture-v1",
+      "evidence_mode": "local_software_measurement",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": 42,
+      "sample_size": 24,
+      "environment": {
+        "platform": "Linux-6.12.117+deb13-amd64-x86_64-with-glibc2.41",
+        "python": "3.13.5",
+        "machine": "x86_64",
+        "processor": ""
+      },
+      "measurement_units": {
+        "time": "ms"
+      },
+      "measurements": {
+        "feature_extraction": {
+          "warmup": 3,
+          "iterations": 20,
+          "avg_ms": 0.03026864997082157,
+          "median_ms": 0.029967999580549076,
+          "p95_ms": 0.03238299996155547,
+          "min_ms": 0.02957699962280458,
+          "max_ms": 0.03323500004626112
+        },
+        "routing_decision": {
+          "warmup": 3,
+          "iterations": 20,
+          "avg_ms": 0.5623552501674567,
+          "median_ms": 0.5587655000454106,
+          "p95_ms": 0.5809530002807151,
+          "min_ms": 0.5483400000230176,
+          "max_ms": 0.582737000513589
+        },
+        "ml_prediction": {
+          "warmup": 3,
+          "iterations": 20,
+          "avg_ms": 0.47133784996731265,
+          "median_ms": 0.46800949985481566,
+          "p95_ms": 0.49127999955089763,
+          "min_ms": 0.45859700003347825,
+          "max_ms": 0.4971710004610941
+        },
+        "sqlite_persistence": {
+          "warmup": 3,
+          "iterations": 20,
+          "avg_ms": 0.06686829988211684,
+          "median_ms": 0.0655714998174517,
+          "p95_ms": 0.07156800074881176,
+          "min_ms": 0.06466499962698435,
+          "max_ms": 0.0790229996709968
+        },
+        "end_to_end_simulated_execution": {
+          "warmup": 2,
+          "iterations": 10,
+          "avg_ms": 1.2001212000541273,
+          "median_ms": 1.12847700029306,
+          "p95_ms": 1.3838650002071518,
+          "min_ms": 1.0610320005071117,
+          "max_ms": 1.4094949992795591
+        }
+      },
+      "limitations": [
+        "Local machine measurements; not comparable across machines.",
+        "End-to-end includes simulated provider delay, not real LLM inference latency.",
+        "Small sample counts."
+      ]
+    },
+    {
+      "experiment_id": "EXP-7",
+      "name": "Existing real provider evidence",
+      "dataset_version": "n/a",
+      "evidence_mode": "historical_smoke_test_evidence",
+      "git_revision": "048e01073373e92397e637d55c11ceb54d5c0214",
+      "random_seed": null,
+      "sample_size": 4,
+      "measurement_units": {
+        "status": "categorical"
+      },
+      "results": [
+        {
+          "provider_model": "ollama/llama3.2:latest",
+          "status": "successful_local_smoke_inference",
+          "source": "Stage 3 verification evidence"
+        },
+        {
+          "provider_model": "groq/openai/gpt-oss-20b",
+          "status": "successful_cloud_smoke_inference",
+          "source": "Stage 3 verification evidence"
+        },
+        {
+          "provider_model": "openrouter",
+          "status": "unsuccessful_rate_limited_attempt",
+          "source": "Stage 3 verification evidence"
+        },
+        {
+          "provider_model": "gemini",
+          "status": "real_inference_deferred",
+          "source": "Stage 3 verification evidence"
+        },
+        {
+          "provider_model": "qwen 3 8B",
+          "status": "real_inference_deferred",
+          "source": "Stage 3 verification evidence"
+        }
+      ],
+      "limitations": [
+        "Smoke-test observations only; not statistically established model performance distributions.",
+        "No new real provider requests in this milestone.",
+        "Historical evidence not modified."
+      ]
+    }
+  ]
+}
