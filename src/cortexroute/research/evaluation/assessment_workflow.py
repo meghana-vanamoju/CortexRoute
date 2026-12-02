@@ -226,10 +226,16 @@ def import_assessments_csv(
 
         scores: list[CriterionScore] = []
         hard_fail_reasons: list[str] = []
+        seen_criteria: set[str] = set()
         for row in rows:
             criterion = row.get("criterion_id", "").strip()
             if not criterion:
                 continue
+            if criterion in seen_criteria:
+                raise AssessmentWorkflowError(
+                    f"Duplicate criterion score for {blinded_id}: {criterion}"
+                )
+            seen_criteria.add(criterion)
             evidence_state = CriterionEvidenceState(row.get("evidence_state") or "scored")
             max_score = float(row.get("max_score") or 0)
             score_raw = row.get("score", "")
@@ -238,7 +244,6 @@ def import_assessments_csv(
             hard_fail = row.get("hard_fail_reason") or ""
             if hard_fail:
                 hard_fail_reasons.append(hard_fail)
-            # normalize states
             applicable = evidence_state != CriterionEvidenceState.NOT_APPLICABLE
             if evidence_state == CriterionEvidenceState.MISSING_EVIDENCE:
                 score_val = None
