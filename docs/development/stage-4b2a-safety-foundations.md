@@ -129,3 +129,24 @@ No run/resume/provider-dispatch commands are exposed.
 
 - **Stage 4B.2B:** AuthorizedResearchRunner execution wiring (mock/injected first), reservation/dispatch/observation runtime state machine, reconciliation workflow, resume/status/export runtime commands, artifact capture.
 - **Stage 4B.2C:** Runtime provider readiness checks, explicit authorized controlled execution, Groq bound resolution/policy approval, empirical pilot execution after owner authorization.
+
+## Q1 storage and locking quality gate (focused)
+
+Focused Q1 validation added deterministic fault-injection and independent-process locking tests for `research/storage.py` and `research/harness/locks.py`.
+
+### Storage assurance limits
+
+- Atomic no-overwrite publication uses `os.link(tmp, path)` and fails closed on `EEXIST`.
+- Temp writes use `O_CREAT|O_EXCL|O_NOFOLLOW`, file fsync, then publish and directory fsync. Directory-fsync failure after publication is reported as `EvidenceStorageError` with "durability uncertain"; the artifact may already be published.
+- Append-only JSONL writes fsync the file and directory. File write/fsync or directory fsync failures are reported as durability-uncertain `EvidenceStorageError`; callers must treat append outcome cautiously.
+- Hard-linked existing regular-file targets are rejected for safe overwrite/append paths.
+- Symlink, unsafe file type, owner, and permission checks are applied, but path-based operations still have TOCTOU windows; code fails closed where checks detect unsafe state.
+- Not a guarantee against malicious local admin/root/same-user attacker, filesystem replacement attacks outside the supported cooperative threat model, or all crash/power-loss durability scenarios.
+
+### Locking assurance limits
+
+- `advisory_lock` uses kernel `flock` as source of truth; metadata is informational only.
+- Acquisition verifies regular-file type, owner, safe permissions (0600), and pathname inode match after lock acquisition. Pathname/inode mismatch fails closed.
+- A lock pathname can be replaced before open with a different inode; because `flock` is inode-based, cooperating processes may accidentally acquire separate locks if replacement occurs and both processes lock different inodes. This is an inherent advisory-lock/pathname limitation. Do not replace active lock files.
+- Advisory locks provide no protection against malicious local admin/root or non-cooperating same-user processes.
+- Stage 3B `FileProcessLock` and research `advisory_lock` are compatible when targeting the same lock path, but `FileProcessLock` has weaker pre/post validation; shared-lock use should prefer the hardened research lock for new research paths.
