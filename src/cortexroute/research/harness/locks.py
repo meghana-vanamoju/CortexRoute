@@ -100,25 +100,49 @@ def advisory_lock(
     path.parent.mkdir(parents=True, exist_ok=True)
     _reject_symlink_path(path.parent)
 
+    import stat as stat_mod
+
     flags = os.O_RDWR | os.O_CREAT
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o600)
     acquired = False
     start = time.monotonic()
+    lock_mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    fd = -1
+    st_after: os.stat_result | None = None
     try:
-        # Verify opened fd refers to expected inode/file type; refuse symlink.
-        st = os.fstat(fd)
-        import stat as stat_mod
-
-        if not stat_mod.S_ISREG(st.st_mode):
-            raise ResearchLockError(f"Lock path is not a regular file: {path}")
-        lock_mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
         while True:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                fd = -1
+                acquired = False
+            try:
+                fd = os.open(path, flags, 0o600)
+            except IsADirectoryError as exc:
+                raise ResearchLockError(f"Lock path is not a regular file: {path}") from exc
+            except OSError as exc:
+                raise ResearchLockError(f"Unable to open lock path {path}: {exc}") from exc
+
+            st = os.fstat(fd)
+            if not stat_mod.S_ISREG(st.st_mode):
+                raise ResearchLockError(f"Lock path is not a regular file: {path}")
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                raise ResearchLockError(f"Lock file has unexpected owner: {path}")
+            if stat_mod.S_IMODE(st.st_mode) & 0o077:
+                try:
+                    os.fchmod(fd, 0o600)
+                    st = os.fstat(fd)
+                except OSError as exc:
+                    raise ResearchLockError(f"Lock file permissions are unsafe: {path}") from exc
+                if stat_mod.S_IMODE(st.st_mode) & 0o077:
+                    raise ResearchLockError(f"Lock file permissions are unsafe: {path}")
+
             try:
                 fcntl.flock(fd, lock_mode | fcntl.LOCK_NB)
                 acquired = True
-                break
             except BlockingIOError:
                 if time.monotonic() - start >= timeout_seconds:
                     existing = _read_metadata(fd)
@@ -127,13 +151,40 @@ def advisory_lock(
                         detail = f" owner_metadata={json.dumps(existing, sort_keys=True)}"
                     raise ResearchLockError(f"Lock busy: {lock_name}.{detail}") from None
                 time.sleep(min(poll_interval_seconds, 0.25))
+                continue
             except OSError as exc:
                 raise ResearchLockError(f"Unable to acquire lock {lock_name}: {exc}") from exc
 
-        # After acquiring lock, confirm we still hold the same inode we locked.
-        st_after = os.fstat(fd)
-        if st_after.st_ino != st.st_ino or st_after.st_dev != st.st_dev:
-            raise ResearchLockError("Lock file inode changed during acquisition")
+            st_after = os.fstat(fd)
+            if st_after.st_ino != st.st_ino or st_after.st_dev != st.st_dev:
+                raise ResearchLockError("Lock file inode changed during acquisition")
+            try:
+                pst = os.lstat(path)
+            except OSError as exc:
+                if time.monotonic() - start >= timeout_seconds:
+                    raise ResearchLockError(
+                        f"Lock path changed during acquisition: {path}"
+                    ) from exc
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                acquired = False
+                time.sleep(min(poll_interval_seconds, 0.25))
+                continue
+            if stat_mod.S_ISLNK(pst.st_mode) or not stat_mod.S_ISREG(pst.st_mode):
+                raise ResearchLockError(f"Lock path is not a regular file: {path}")
+            if pst.st_ino != st_after.st_ino or pst.st_dev != st_after.st_dev:
+                if time.monotonic() - start >= timeout_seconds:
+                    raise ResearchLockError(f"Lock path changed during acquisition: {path}")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                acquired = False
+                time.sleep(min(poll_interval_seconds, 0.25))
+                continue
+            break
 
         metadata = LockOwnerMetadata(
             pid=os.getpid(),
@@ -153,9 +204,8 @@ def advisory_lock(
             pass
         yield _read_metadata(fd)
     finally:
-        if acquired:
+        if acquired and st_after is not None:
             try:
-                # Clear metadata only if we still own the same inode.
                 cur = os.fstat(fd)
                 if cur.st_ino == st_after.st_ino and cur.st_dev == st_after.st_dev:
                     os.lseek(fd, 0, os.SEEK_SET)
@@ -167,7 +217,11 @@ def advisory_lock(
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
                 pass
-        os.close(fd)
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 @contextmanager
