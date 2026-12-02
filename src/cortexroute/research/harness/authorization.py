@@ -18,10 +18,12 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from cortexroute.domain import ProviderName
 from cortexroute.research.ids import record_checksum, validate_identifier, validate_sha256
 from cortexroute.research.schemas.common import (
+    FrozenDict,
     HashedRecord,
     ResearchStrictModel,
     SchemaVersion,
     bounded_text,
+    deep_freeze,
     finite_decimal,
     utc_datetime,
 )
@@ -133,7 +135,7 @@ class ResearchExecutionAuthorization(HashedRecord):
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise ValueError("max_requests_per_model values must be positive integers")
             out[key] = v
-        return out
+        return FrozenDict(out)
 
     @field_validator("allow_real_execution")
     @classmethod
@@ -144,6 +146,7 @@ class ResearchExecutionAuthorization(HashedRecord):
 
     @model_validator(mode="after")
     def _validate(self, info: ValidationInfo) -> ResearchExecutionAuthorization:
+        object.__setattr__(self, "max_requests_per_model", deep_freeze(self.max_requests_per_model))
         ctx = info.context
         if isinstance(ctx, dict) and ctx.get("skip_checksum"):
             return self

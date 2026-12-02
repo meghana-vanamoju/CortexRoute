@@ -25,6 +25,7 @@ from cortexroute.research.schemas.common import (
     SchemaVersion,
     SourceType,
     bounded_text,
+    deep_freeze,
     finite_decimal,
     utc_datetime,
 )
@@ -65,6 +66,13 @@ class ValidatedInputSnapshot:
     annotation_file_sha256: str
     validation_report_file_sha256: str | None
     duplicate_reviews_file_sha256: str | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "duplicate_reviews",
+            tuple(deep_freeze(r) for r in self.duplicate_reviews),
+        )
 
 
 class DatasetProvenance(ResearchStrictModel):
@@ -206,6 +214,14 @@ class ExperimentInputBinding(HashedRecord):
 
     @model_validator(mode="after")
     def _validate(self, info: ValidationInfo) -> ExperimentInputBinding:
+        for name in (
+            "duplicate_review_decisions",
+            "max_requests_per_model",
+            "model_configuration",
+            "schema_versions",
+            "config_versions",
+        ):
+            object.__setattr__(self, name, deep_freeze(getattr(self, name)))
         ctx = info.context
         if isinstance(ctx, dict) and ctx.get("skip_checksum"):
             return self
