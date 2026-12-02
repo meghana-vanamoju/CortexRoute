@@ -1,0 +1,442 @@
+"""Offline dataset authoring, import, validation, and manifest tooling (Stage 4B.1)."""
+
+from __future__ import annotations
+
+import csv
+import json
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from cortexroute.research.dataset.io_jsonl import read_jsonl
+from cortexroute.research.dataset.validation import (
+    build_validation_report,
+    validate_annotations,
+    validate_queries,
+)
+from cortexroute.research.ids import validate_identifier
+from cortexroute.research.schemas.annotation import QueryAnnotation
+from cortexroute.research.schemas.common import (
+    ContentPolicy,
+    DatasetSplit,
+    ExpectedAnswerType,
+    QueryComplexity,
+    QueryIntent,
+    SensitivityClass,
+    SourceType,
+)
+from cortexroute.research.schemas.query import BenchmarkQuery
+from cortexroute.research.schemas.report import DatasetValidationReport
+from cortexroute.research.splitting.group_split import split_queries
+from cortexroute.research.splitting.leakage import LeakageFinding, find_duplicates
+
+TEMPLATE_COLUMNS = [
+    "query_id",
+    "group_id",
+    "dataset_version",
+    "split",
+    "language",
+    "query_text",
+    "source_type",
+    "source_ref",
+    "created_by",
+    "created_at_utc",
+    "content_policy",
+    "annotation_id",
+    "annotation_version",
+    "intent",
+    "complexity",
+    "complexity_rationale",
+    "expected_answer_type",
+    "reference_answer",
+    "evaluation_criteria",
+    "deterministic_checks",
+    "capability_requirements",
+    "sensitivity_class",
+    "annotator_id",
+    "annotated_at_utc",
+]
+
+INTENT_SHORT = {
+    "general_knowledge": "gk",
+    "math_reasoning": "math",
+    "programming_debugging": "prog",
+    "logical_reasoning": "logic",
+    "summarization": "sum",
+    "language_translation": "trans",
+    "creative_writing": "cw",
+    "instruction_following": "if",
+}
+COMPLEXITY_SHORT = {"simple": "s", "moderate": "m", "complex": "c"}
+
+
+class DatasetToolingError(ValueError):
+    pass
+
+
+def _split_pipe(value: str | None) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    text = str(value).strip()
+    if not text:
+        return ()
+    return tuple(part.strip() for part in text.split("|") if part.strip())
+
+
+def _iso_utc(value: str | None) -> str:
+    if value is None or not str(value).strip():
+        return datetime.now(UTC).isoformat()
+    return str(value).strip()
+
+
+def generate_query_id(dataset_version: str, intent: str, complexity: str, index: int) -> str:
+    ds = validate_identifier(dataset_version, "dataset_version")
+    intent_s = INTENT_SHORT.get(intent, intent[:4])
+    comp_s = COMPLEXITY_SHORT.get(complexity, complexity[:1])
+    return f"q-{ds}-{intent_s}-{comp_s}-{index:03d}"
+
+
+def generate_annotation_id(query_id: str, annotation_version: str) -> str:
+    validate_identifier(query_id, "query_id")
+    av = validate_identifier(annotation_version, "annotation_version")
+    return f"ann-{query_id}-{av}"
+
+
+def blank_template_rows(dataset_version: str = "pilot-v1") -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    now = datetime.now(UTC).isoformat()
+    i = 1
+    for intent in QueryIntent:
+        for complexity in QueryComplexity:
+            qid = generate_query_id(dataset_version, intent.value, complexity.value, i)
+            rows.append(
+                {
+                    "query_id": qid,
+                    "group_id": f"grp-{qid}",
+                    "dataset_version": dataset_version,
+                    "split": DatasetSplit.PILOT.value,
+                    "language": "en",
+                    "query_text": "",
+                    "source_type": SourceType.HUMAN_AUTHORED.value,
+                    "source_ref": "",
+                    "created_by": "",
+                    "created_at_utc": now,
+                    "content_policy": ContentPolicy.APPROVED_RESEARCH_PRIVATE.value,
+                    "annotation_id": generate_annotation_id(qid, "ann-v1"),
+                    "annotation_version": "ann-v1",
+                    "intent": intent.value,
+                    "complexity": complexity.value,
+                    "complexity_rationale": "",
+                    "expected_answer_type": ExpectedAnswerType.RUBRIC.value,
+                    "reference_answer": "",
+                    "evaluation_criteria": (
+                        "correctness|completeness|relevance|instruction_compliance"
+                    ),
+                    "deterministic_checks": "",
+                    "capability_requirements": "text",
+                    "sensitivity_class": SensitivityClass.LOW.value,
+                    "annotator_id": "",
+                    "annotated_at_utc": now,
+                }
+            )
+            i += 1
+    return rows
+
+
+def write_template_csv(
+    path: Path, *, dataset_version: str = "pilot-v1", overwrite: bool = False
+) -> Path:
+    if path.exists() and not overwrite:
+        raise DatasetToolingError(f"Refusing to overwrite existing file: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = blank_template_rows(dataset_version)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=TEMPLATE_COLUMNS)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    return path
+
+
+def read_authoring_csv(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        raise DatasetToolingError(f"CSV file not found: {path}")
+    with path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames is None:
+            raise DatasetToolingError("CSV missing header")
+        missing = [c for c in TEMPLATE_COLUMNS if c not in reader.fieldnames]
+        if missing:
+            raise DatasetToolingError(f"CSV missing columns: {missing}")
+        return [{k: (v or "").strip() for k, v in row.items()} for row in reader]
+
+
+def import_csv_to_records(
+    csv_path: Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    rows = read_authoring_csv(csv_path)
+    queries: list[dict[str, Any]] = []
+    annotations: list[dict[str, Any]] = []
+    for i, row in enumerate(rows, start=2):
+        if not row.get("query_text"):
+            # Skip blank template rows.
+            continue
+        try:
+            q = BenchmarkQuery.build(
+                query_id=row["query_id"],
+                group_id=row.get("group_id") or f"grp-{row['query_id']}",
+                dataset_version=row["dataset_version"],
+                split=DatasetSplit(row.get("split") or DatasetSplit.PILOT.value),
+                language=row.get("language") or "en",
+                query_text=row["query_text"],
+                source_type=SourceType(row["source_type"]),
+                source_ref=row.get("source_ref") or None,
+                created_by=row["created_by"],
+                created_at_utc=datetime.fromisoformat(
+                    _iso_utc(row.get("created_at_utc")).replace("Z", "+00:00")
+                ),
+                content_policy=ContentPolicy(row["content_policy"]),
+            )
+            a = QueryAnnotation.build(
+                annotation_id=row.get("annotation_id")
+                or generate_annotation_id(
+                    row["query_id"], row.get("annotation_version") or "ann-v1"
+                ),
+                query_id=row["query_id"],
+                dataset_version=row["dataset_version"],
+                split=DatasetSplit(row.get("split") or DatasetSplit.PILOT.value),
+                annotation_version=row.get("annotation_version") or "ann-v1",
+                intent=QueryIntent(row["intent"]),
+                complexity=QueryComplexity(row["complexity"]),
+                complexity_rationale=row["complexity_rationale"],
+                expected_answer_type=ExpectedAnswerType(row["expected_answer_type"]),
+                reference_answer=row.get("reference_answer") or None,
+                evaluation_criteria=_split_pipe(row.get("evaluation_criteria")),
+                deterministic_checks=_split_pipe(row.get("deterministic_checks")),
+                capability_requirements=_split_pipe(row.get("capability_requirements"))
+                or ("text",),
+                sensitivity_class=SensitivityClass(row.get("sensitivity_class") or "low"),
+                annotator_id=row["annotator_id"],
+                annotated_at_utc=datetime.fromisoformat(
+                    _iso_utc(row.get("annotated_at_utc")).replace("Z", "+00:00")
+                ),
+            )
+        except Exception as exc:
+            raise DatasetToolingError(f"CSV row {i} invalid: {exc}") from exc
+        queries.append(q.model_dump(mode="json"))
+        annotations.append(a.model_dump(mode="json"))
+    return queries, annotations
+
+
+def coverage_report(
+    queries: list[BenchmarkQuery], annotations: list[QueryAnnotation]
+) -> dict[str, Any]:
+    ann_by_q = {a.query_id: a for a in annotations}
+    counts: Counter[tuple[str, str]] = Counter()
+    missing = []
+    for q in queries:
+        ann = ann_by_q.get(q.query_id)
+        if ann is None:
+            missing.append(q.query_id)
+            continue
+        counts[(ann.intent.value, ann.complexity.value)] += 1
+    expected = {(i.value, c.value) for i in QueryIntent for c in QueryComplexity}
+    observed = set(counts)
+    return {
+        "total_queries": len(queries),
+        "total_annotations": len(annotations),
+        "missing_annotations": missing,
+        "intent_complexity_counts": {f"{i}:{c}": n for (i, c), n in sorted(counts.items())},
+        "missing_cells": sorted([f"{i}:{c}" for i, c in expected - observed]),
+        "complete_8x3": expected.issubset(observed),
+    }
+
+
+def duplicate_review_template(findings: list[LeakageFinding]) -> list[dict[str, Any]]:
+    rows = []
+    for f in findings:
+        rows.append(
+            {
+                "finding_kind": f.kind,
+                "severity": f.severity,
+                "message": f.message,
+                "query_ids": list(f.query_ids),
+                "review_status": "pending",  # pending|accepted|rejected|merged
+                "reviewer": "",
+                "reviewed_at_utc": "",
+                "notes": "",
+            }
+        )
+    return rows
+
+
+def load_duplicate_reviews(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise DatasetToolingError("Duplicate review file must be a JSON list")
+    return [r for r in data if isinstance(r, dict)]
+
+
+def unresolved_duplicate_errors(
+    findings: list[LeakageFinding], reviews: list[dict[str, Any]]
+) -> list[str]:
+    reviewed_keys = {
+        (str(r.get("finding_kind")), tuple(r.get("query_ids") or []))
+        for r in reviews
+        if str(r.get("review_status")) in {"accepted", "rejected", "merged"}
+    }
+    errors = []
+    for f in findings:
+        key = (f.kind, tuple(f.query_ids))
+        if f.severity == "error" and key not in reviewed_keys:
+            errors.append(f"Unresolved duplicate finding: {f.kind} {f.query_ids}")
+        if f.kind == "near_duplicate_candidate" and key not in reviewed_keys:
+            errors.append(f"Unreviewed near-duplicate candidate: {f.query_ids}")
+    return errors
+
+
+def validate_dataset(
+    *,
+    queries_path: Path,
+    annotations_path: Path,
+    dataset_version: str,
+    duplicate_reviews_path: Path | None = None,
+) -> tuple[DatasetValidationReport, list[LeakageFinding], dict[str, Any]]:
+    q_records = read_jsonl(queries_path)
+    a_records = read_jsonl(annotations_path)
+    queries, q_issues = validate_queries(q_records)
+    query_ids = {q.query_id for q in queries}
+    annotations, a_issues = validate_annotations(a_records, query_ids)
+    findings = find_duplicates(queries)
+    reviews = load_duplicate_reviews(duplicate_reviews_path) if duplicate_reviews_path else []
+    unresolved = unresolved_duplicate_errors(findings, reviews)
+
+    issues = [*q_issues, *a_issues]
+    for msg in unresolved:
+        issues.append(
+            # ValidationIssue is imported in build_validation_report path via dataset.validation
+            __import__(
+                "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
+            ).ValidationIssue(
+                severity="error",
+                code="duplicate_review_required",
+                message=msg,
+            )
+        )
+    # sensitivity screening metadata check
+    by_q = {q.query_id: q for q in queries}
+    for a in annotations:
+        q = by_q.get(a.query_id)
+        if q and a.sensitivity_class.value == "high" and q.content_policy.value == "public_fixture":
+            issues.append(
+                __import__(
+                    "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
+                ).ValidationIssue(
+                    severity="error",
+                    code="sensitivity_policy_violation",
+                    message="High-sensitivity query cannot be public fixture",
+                    record_ref=a.query_id,
+                )
+            )
+
+    cov = coverage_report(queries, annotations)
+    for qid in cov.get("missing_annotations", []):
+        issues.append(
+            __import__(
+                "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
+            ).ValidationIssue(
+                severity="error",
+                code="missing_annotation",
+                message="Query is missing annotation",
+                record_ref=qid,
+            )
+        )
+    report = build_validation_report(
+        report_id=f"val-{dataset_version}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}",
+        dataset_version=dataset_version,
+        issues=issues,
+        counts={
+            "queries": len(queries),
+            "annotations": len(annotations),
+            "duplicate_findings": len(findings),
+            "unresolved_duplicate_findings": len(unresolved),
+        },
+        checks={
+            "coverage": cov,
+            "duplicate_findings": [
+                {
+                    "kind": f.kind,
+                    "severity": f.severity,
+                    "message": f.message,
+                    "query_ids": list(f.query_ids),
+                }
+                for f in findings
+            ],
+        },
+    )
+    return report, findings, cov
+
+
+def write_validation_outputs(
+    *,
+    report: DatasetValidationReport,
+    findings: list[LeakageFinding],
+    report_path: Path,
+    duplicate_review_path: Path | None = None,
+    overwrite: bool = False,
+) -> None:
+    if report_path.exists() and not overwrite:
+        raise DatasetToolingError(f"Refusing to overwrite {report_path}")
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(report.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    if duplicate_review_path is not None and not duplicate_review_path.exists():
+        duplicate_review_path.parent.mkdir(parents=True, exist_ok=True)
+        duplicate_review_path.write_text(
+            json.dumps(duplicate_review_template(findings), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+
+def build_split(
+    *, queries_path: Path, annotations_path: Path, dataset_version: str, split_id: str, seed: int
+) -> dict[str, Any]:
+    from cortexroute.research.schemas.split import DatasetSplitManifest, SplitAssignment
+
+    q_records = read_jsonl(queries_path)
+    a_records = read_jsonl(annotations_path)
+    queries, q_issues = validate_queries(q_records)
+    query_ids = {q.query_id for q in queries}
+    annotations, a_issues = validate_annotations(a_records, query_ids)
+    if q_issues or a_issues:
+        raise DatasetToolingError("Cannot build split: dataset has validation issues")
+    ann_by_q = {a.query_id: a for a in annotations}
+    manifest = split_queries(queries, dataset_version=dataset_version, split_id=split_id, seed=seed)
+    enriched = []
+    for a in manifest.assignments:
+        ann = ann_by_q.get(a.query_id)
+        enriched.append(
+            SplitAssignment(
+                query_id=a.query_id,
+                group_id=a.group_id,
+                split=a.split,
+                intent=ann.intent.value if ann else "unknown",
+                complexity=ann.complexity.value if ann else "unknown",
+            )
+        )
+    rebuilt = DatasetSplitManifest.build(
+        split_id=manifest.split_id,
+        dataset_version=manifest.dataset_version,
+        seed=manifest.seed,
+        strategy=manifest.strategy,
+        created_at_utc=manifest.created_at_utc,
+        assignments=tuple(enriched),
+        ratios=dict(manifest.ratios),
+        notes=manifest.notes,
+    )
+    return rebuilt.model_dump(mode="json")
