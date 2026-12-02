@@ -277,17 +277,30 @@ def _write_fd_atomically(
                 raise EvidenceStorageError("Temporary file is not a regular file")
             if stat.S_IMODE(st.st_mode) & 0o077:
                 os.fchmod(f.fileno(), file_mode)
-        os.replace(tmp, path)
-        # Verify post-replace target is regular non-symlink with safe mode.
-        st = os.lstat(path)
+        if overwrite:
+            os.replace(tmp, path)
+            published = path
+        else:
+            # Atomic no-overwrite: link fails with EEXIST if target exists.
+            try:
+                os.link(tmp, path)
+            except FileExistsError as exc:
+                raise EvidenceStorageError(
+                    f"Refusing to overwrite existing artifact: {path}"
+                ) from exc
+            published = path
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        st = os.lstat(published)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            raise EvidenceStorageError(f"Published artifact has unsafe type: {path}")
+            raise EvidenceStorageError(f"Published artifact has unsafe type: {published}")
         if hasattr(os, "getuid") and st.st_uid != os.getuid():
-            raise EvidenceStorageError(f"Published artifact has unexpected owner: {path}")
+            raise EvidenceStorageError(f"Published artifact has unexpected owner: {published}")
         if stat.S_IMODE(st.st_mode) & 0o077:
-            # Best-effort correction via path is avoided; refuse if mode is unsafe.
-            raise EvidenceStorageError(f"Published artifact permissions are unsafe: {path}")
-        _fsync_dir(path.parent)
+            raise EvidenceStorageError(f"Published artifact permissions are unsafe: {published}")
+        _fsync_dir(published.parent)
     except Exception:
         if fd != -1:
             try:
