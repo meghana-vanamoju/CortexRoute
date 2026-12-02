@@ -57,6 +57,13 @@ class AccountingLimits:
     aggregate_cost_ceiling_usd: Decimal
     max_warmup_requests: int = 0
 
+    def __post_init__(self) -> None:
+        from cortexroute.research.schemas.common import deep_freeze
+
+        object.__setattr__(
+            self, "max_requests_per_model", deep_freeze(dict(self.max_requests_per_model))
+        )
+
 
 LEGAL_TRANSITIONS: dict[AttemptReservationState, set[AttemptReservationState]] = {
     AttemptReservationState.RESERVED: {
@@ -341,11 +348,9 @@ class AccountingLedger:
             and record.to_state == AttemptReservationState.RESERVED
         ):
             raise AccountingError("Unknown monetary cost cannot be treated as zero")
-        if (
-            limits is not None
-            and record.from_state is None
-            and record.to_state == AttemptReservationState.RESERVED
-        ):
+        if record.from_state is None and record.to_state == AttemptReservationState.RESERVED:
+            if limits is None:
+                raise AccountingError("Limits required for reservation append")
             summary = self.summary(recs)
             reserved_delta = Decimal(record.reserved_cost_usd)
             if reserved_delta > limits.per_request_cost_ceiling_usd:

@@ -353,8 +353,16 @@ def test_accounting_budget_limit_checked_atomically(tmp_path: Path) -> None:
 def test_accounting_restart_reconstruction(tmp_path: Path) -> None:
     path = tmp_path / "ledger.jsonl"
     ledger = AccountingLedger(path)
-    ledger.append(_rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED))
-    ledger.append(
+    limits = AccountingLimits(
+        max_total_requests=10,
+        max_requests_per_model={"ollama/llama3.2:latest": 10},
+        per_request_cost_ceiling_usd=__import__("decimal").Decimal("1.00"),
+        aggregate_cost_ceiling_usd=__import__("decimal").Decimal("10.00"),
+    )
+    ledger.append_checked(
+        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=limits
+    )
+    ledger.append_checked(
         _rec(
             2,
             "tx2",
@@ -362,9 +370,10 @@ def test_accounting_restart_reconstruction(tmp_path: Path) -> None:
             AttemptReservationState.RESERVED,
             AttemptReservationState.DISPATCHED,
             reserved_cost_usd="0.000000",
-        )
+        ),
+        limits=limits,
     )
-    ledger.append(
+    ledger.append_checked(
         _rec(
             3,
             "tx3",
@@ -373,7 +382,8 @@ def test_accounting_restart_reconstruction(tmp_path: Path) -> None:
             AttemptReservationState.COMPLETED,
             reserved_cost_usd="0.000000",
             committed_estimated_cost_usd="0.010000",
-        )
+        ),
+        limits=limits,
     )
     ledger2 = AccountingLedger(path)
     summary = ledger2.summary()
@@ -495,7 +505,15 @@ def test_lock_independent_process_contention(tmp_path: Path) -> None:
 def test_accounting_rejects_truncated_ledger(tmp_path: Path) -> None:
     path = tmp_path / "ledger.jsonl"
     ledger = AccountingLedger(path)
-    ledger.append(_rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED))
+    limits = AccountingLimits(
+        max_total_requests=10,
+        max_requests_per_model={"ollama/llama3.2:latest": 10},
+        per_request_cost_ceiling_usd=__import__("decimal").Decimal("1.00"),
+        aggregate_cost_ceiling_usd=__import__("decimal").Decimal("10.00"),
+    )
+    ledger.append_checked(
+        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=limits
+    )
     # truncate line
     content = path.read_text(encoding="utf-8")
     path.write_text(content[:-10], encoding="utf-8")

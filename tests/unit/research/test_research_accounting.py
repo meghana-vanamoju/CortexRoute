@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -6,9 +7,18 @@ import pytest
 from cortexroute.research.harness.accounting import (
     AccountingError,
     AccountingLedger,
+    AccountingLimits,
     AccountingRecord,
 )
 from cortexroute.research.schemas.common import AttemptReservationState
+
+LIMITS = AccountingLimits(
+    max_total_requests=100,
+    max_requests_per_model={"ollama/llama3.2:latest": 100},
+    per_request_cost_ceiling_usd=Decimal("1.000000"),
+    aggregate_cost_ceiling_usd=Decimal("100.000000"),
+    max_warmup_requests=100,
+)
 
 
 def _rec(
@@ -43,8 +53,10 @@ def _rec(
 
 def test_accounting_append_and_summary(tmp_path: Path) -> None:
     ledger = AccountingLedger(tmp_path / "ledger.jsonl")
-    ledger.append(_rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED))
-    ledger.append(
+    ledger.append_checked(
+        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=LIMITS
+    )
+    ledger.append_checked(
         _rec(
             2,
             "tx2",
@@ -52,9 +64,10 @@ def test_accounting_append_and_summary(tmp_path: Path) -> None:
             AttemptReservationState.RESERVED,
             AttemptReservationState.DISPATCHED,
             reserved_cost_usd="0.000000",
-        )
+        ),
+        limits=LIMITS,
     )
-    ledger.append(
+    ledger.append_checked(
         _rec(
             3,
             "tx3",
@@ -63,7 +76,8 @@ def test_accounting_append_and_summary(tmp_path: Path) -> None:
             AttemptReservationState.COMPLETED,
             reserved_cost_usd="0.000000",
             committed_estimated_cost_usd="0.010000",
-        )
+        ),
+        limits=LIMITS,
     )
     summary = ledger.summary()
     assert summary.total_requests == 1
@@ -74,24 +88,29 @@ def test_accounting_append_and_summary(tmp_path: Path) -> None:
 
 def test_accounting_rejects_illegal_transition(tmp_path: Path) -> None:
     ledger = AccountingLedger(tmp_path / "ledger.jsonl")
-    ledger.append(_rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED))
+    ledger.append_checked(
+        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=LIMITS
+    )
     with pytest.raises(Exception, match="Illegal transition"):
-        ledger.append(
+        ledger.append_checked(
             _rec(
                 2,
                 "tx2",
                 "obs1",
                 AttemptReservationState.RESERVED,
                 AttemptReservationState.COMPLETED,
-            )
+            ),
+            limits=LIMITS,
         )
 
 
 def test_accounting_rejects_duplicate_tx(tmp_path: Path) -> None:
     ledger = AccountingLedger(tmp_path / "ledger.jsonl")
-    ledger.append(_rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED))
+    ledger.append_checked(
+        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=LIMITS
+    )
     with pytest.raises(AccountingError, match="Duplicate"):
-        ledger.append(
+        ledger.append_checked(
             _rec(
                 2,
                 "tx1",
@@ -99,16 +118,20 @@ def test_accounting_rejects_duplicate_tx(tmp_path: Path) -> None:
                 AttemptReservationState.RESERVED,
                 AttemptReservationState.DISPATCHED,
                 reserved_cost_usd="0",
-            )
+            ),
+            limits=LIMITS,
         )
 
 
 def test_accounting_uncertain_not_released(tmp_path: Path) -> None:
     ledger = AccountingLedger(tmp_path / "ledger.jsonl")
-    ledger.append(
-        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED, reserved_cost_usd="0.010000")
+    ledger.append_checked(
+        _rec(
+            1, "tx1", "obs1", None, AttemptReservationState.RESERVED, reserved_cost_usd="0.010000"
+        ),
+        limits=LIMITS,
     )
-    ledger.append(
+    ledger.append_checked(
         _rec(
             2,
             "tx2",
@@ -116,7 +139,8 @@ def test_accounting_uncertain_not_released(tmp_path: Path) -> None:
             AttemptReservationState.RESERVED,
             AttemptReservationState.UNCERTAIN,
             reserved_cost_usd="0.000000",
-        )
+        ),
+        limits=LIMITS,
     )
     summary = ledger.summary()
     assert summary.uncertain_reservations == 1
@@ -126,7 +150,7 @@ def test_accounting_uncertain_not_released(tmp_path: Path) -> None:
 def test_accounting_rejects_unknown_cost_zero(tmp_path: Path) -> None:
     ledger = AccountingLedger(tmp_path / "ledger.jsonl")
     with pytest.raises(Exception, match="Unknown monetary cost"):
-        ledger.append(
+        ledger.append_checked(
             _rec(
                 1,
                 "tx1",
@@ -135,14 +159,17 @@ def test_accounting_rejects_unknown_cost_zero(tmp_path: Path) -> None:
                 AttemptReservationState.RESERVED,
                 cost_known=False,
                 reserved_cost_usd="0.000000",
-            )
+            ),
+            limits=LIMITS,
         )
 
 
 def test_accounting_detects_corrupted_ledger(tmp_path: Path) -> None:
     path = tmp_path / "ledger.jsonl"
     ledger = AccountingLedger(path)
-    ledger.append(_rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED))
+    ledger.append_checked(
+        _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=LIMITS
+    )
     path.write_text(path.read_text(encoding="utf-8") + "{bad json}\n", encoding="utf-8")
     with pytest.raises(AccountingError, match="Corrupted ledger"):
         ledger.load()
