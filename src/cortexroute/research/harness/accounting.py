@@ -49,6 +49,15 @@ def money_str(value: Decimal) -> str:
     return format(value.quantize(USD_QUANT), "f")
 
 
+@dataclass(frozen=True)
+class AccountingLimits:
+    max_total_requests: int
+    max_requests_per_model: dict[str, int]
+    per_request_cost_ceiling_usd: Decimal
+    aggregate_cost_ceiling_usd: Decimal
+    max_warmup_requests: int = 0
+
+
 LEGAL_TRANSITIONS: dict[AttemptReservationState, set[AttemptReservationState]] = {
     AttemptReservationState.RESERVED: {
         AttemptReservationState.DISPATCHED,
@@ -300,33 +309,68 @@ class AccountingLedger:
             uncertain_reservations=uncertain,
         )
 
+    def _validate_append(
+        self,
+        recs: list[AccountingRecord],
+        record: AccountingRecord,
+        limits: AccountingLimits | None = None,
+    ) -> None:
+        expected_seq = (recs[-1].seq + 1) if recs else 1
+        if record.seq != expected_seq:
+            raise AccountingError(f"Expected seq {expected_seq}, got {record.seq}")
+        if any(r.transaction_id == record.transaction_id for r in recs):
+            raise AccountingError("Duplicate transaction id")
+        latest = self.latest_state_by_observation_key(recs)
+        if record.from_state is None:
+            if record.observation_key in latest:
+                raise AccountingError("Duplicate reservation for observation key")
+            if record.to_state != AttemptReservationState.RESERVED:
+                raise AccountingError("Initial record must be RESERVED")
+        else:
+            current = latest.get(record.observation_key)
+            if current != record.from_state:
+                raise AccountingError(
+                    f"State transition mismatch: current={current}, from={record.from_state}"
+                )
+            allowed = LEGAL_TRANSITIONS.get(record.from_state, set())
+            if record.to_state not in allowed:
+                raise AccountingError("Illegal state transition")
+        if (
+            not record.cost_known
+            and Decimal(record.reserved_cost_usd) <= 0
+            and record.to_state == AttemptReservationState.RESERVED
+        ):
+            raise AccountingError("Unknown monetary cost cannot be treated as zero")
+        if (
+            limits is not None
+            and record.from_state is None
+            and record.to_state == AttemptReservationState.RESERVED
+        ):
+            summary = self.summary(recs)
+            reserved_delta = Decimal(record.reserved_cost_usd)
+            if reserved_delta > limits.per_request_cost_ceiling_usd:
+                raise AccountingError("Per-request cost ceiling exceeded")
+            if (
+                Decimal(summary.total_reserved_usd) + reserved_delta
+                > limits.aggregate_cost_ceiling_usd
+            ):
+                raise AccountingError("Aggregate cost ceiling exceeded")
+            if summary.total_requests + 1 > limits.max_total_requests:
+                raise AccountingError("Max total requests exceeded")
+            model_count = summary.per_model_requests.get(record.model_key, 0)
+            model_limit = limits.max_requests_per_model.get(record.model_key)
+            if model_limit is not None and model_count + 1 > model_limit:
+                raise AccountingError("Per-model request limit exceeded")
+            if record.is_warmup and summary.warmup_requests + 1 > limits.max_warmup_requests:
+                raise AccountingError("Max warmup requests exceeded")
+
     def append(self, record: AccountingRecord) -> None:
+        self.append_checked(record, limits=None)
+
+    def append_checked(
+        self, record: AccountingRecord, *, limits: AccountingLimits | None = None
+    ) -> None:
         with self._lock():
             recs = self.load()
-            expected_seq = (recs[-1].seq + 1) if recs else 1
-            if record.seq != expected_seq:
-                raise AccountingError(f"Expected seq {expected_seq}, got {record.seq}")
-            if any(r.transaction_id == record.transaction_id for r in recs):
-                raise AccountingError("Duplicate transaction id")
-            latest = self.latest_state_by_observation_key(recs)
-            if record.from_state is None:
-                if record.observation_key in latest:
-                    raise AccountingError("Duplicate reservation for observation key")
-                if record.to_state != AttemptReservationState.RESERVED:
-                    raise AccountingError("Initial record must be RESERVED")
-            else:
-                current = latest.get(record.observation_key)
-                if current != record.from_state:
-                    raise AccountingError(
-                        f"State transition mismatch: current={current}, from={record.from_state}"
-                    )
-                allowed = LEGAL_TRANSITIONS.get(record.from_state, set())
-                if record.to_state not in allowed:
-                    raise AccountingError("Illegal state transition")
-            if (
-                not record.cost_known
-                and Decimal(record.reserved_cost_usd) <= 0
-                and record.to_state == AttemptReservationState.RESERVED
-            ):
-                raise AccountingError("Unknown monetary cost cannot be treated as zero")
+            self._validate_append(recs, record, limits=limits)
             append_jsonl_safe(self.path, record.model_dump(mode="json"))
