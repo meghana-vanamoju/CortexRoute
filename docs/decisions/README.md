@@ -27,6 +27,7 @@
 | [0007 — Stage 3B Phase 3A controlled Groq cloud inference (offline)](0007-stage-3b-groq-cloud-verification.md) | Groq-only cloud harness, trusted pricing snapshot, fail-closed bounds; offline only. | `[Accepted]` for offline implementation; real inference and credentials `[Not Authorized]`. |
 | [0008 — Stage 4 dataset engineering and research infrastructure](0008-stage-4-dataset-engineering.md) | Offline-first research schemas, validation, labeling, splitting, simulation/mock-only harness. | `[Accepted]`; Stage 4A implemented, empirical 4B pending. |
 | [0009 — Stage 4B empirical research governance and offline preparation](0009-stage-4b-empirical-research-governance.md) | Governance, 24-query pilot, private evidence storage, blinded assessment, explicit authorization for real execution. | `[Accepted]` for Stage 4B.1 offline implementation; real inference `[Not Authorized]`. |
+| [0010 — Stage 4B.2A controlled execution safety foundations](0010-stage-4b2a-controlled-execution-safety-foundations.md) | Storage hardening, locking, authorization/binding, accounting, offline preflight, Groq fail-closed cost bound. | `[Accepted]` for Stage 4B.2A offline foundation; controlled execution runner `[Not Implemented]`; real inference `[Not Authorized]`. |
 
 ## Evidence labels
 
