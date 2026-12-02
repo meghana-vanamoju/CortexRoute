@@ -1,0 +1,202 @@
+"""Process-level advisory locks for controlled research execution.
+
+Kernel-managed ``flock`` is the source of truth. Lock-file metadata is
+informational only and must never be treated as proof that a lock is active.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import socket
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from cortexroute.research.storage import _reject_symlink_path
+
+DEFAULT_RESEARCH_LOCK_PATH = Path("/tmp/opencode/cortexroute-research.lock")
+DEFAULT_LOCAL_INFERENCE_LOCK_PATH = Path("/tmp/opencode/cortexroute-verification.lock")
+
+
+class ResearchLockError(RuntimeError):
+    """Raised when a research lock cannot be acquired safely."""
+
+
+@dataclass(frozen=True)
+class LockOwnerMetadata:
+    pid: int
+    host: str
+    acquired_at_utc: str
+    lock_name: str
+    experiment_id: str | None = None
+    manifest_sha256: str | None = None
+
+    def to_json(self) -> str:
+        payload = {
+            "pid": self.pid,
+            "host": self.host,
+            "acquired_at_utc": self.acquired_at_utc,
+            "lock_name": self.lock_name,
+            "experiment_id": self.experiment_id,
+            "manifest_sha256": self.manifest_sha256,
+        }
+        return json.dumps(payload, sort_keys=True, ensure_ascii=False)
+
+
+def _sanitize_metadata_text(value: str | None, *, max_length: int = 128) -> str | None:
+    if value is None:
+        return None
+    text = "".join(ch for ch in value if ch.isprintable())
+    text = text.strip()[:max_length]
+    return text or None
+
+
+def _read_metadata(fd: int) -> dict[str, Any] | None:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        raw = os.read(fd, 4096)
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+@contextmanager
+def advisory_lock(
+    path: Path,
+    *,
+    lock_name: str,
+    exclusive: bool = True,
+    timeout_seconds: float = 0.0,
+    poll_interval_seconds: float = 0.1,
+    experiment_id: str | None = None,
+    manifest_sha256: str | None = None,
+) -> Iterator[dict[str, Any] | None]:
+    """Acquire an advisory flock with bounded wait and sanitized metadata.
+
+    Lock acquisition order must be documented by callers to avoid deadlocks.
+    Recommended order when multiple locks are required: local_inference_lock
+    before experiment lock before ledger/budget mutation lock, and always
+    acquire in a consistent global order.
+    """
+    if timeout_seconds < 0:
+        raise ResearchLockError("timeout_seconds must be non-negative")
+    if poll_interval_seconds <= 0:
+        raise ResearchLockError("poll_interval_seconds must be positive")
+    if not path.is_absolute():
+        raise ResearchLockError("Lock path must be absolute")
+    _reject_symlink_path(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _reject_symlink_path(path.parent)
+
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    acquired = False
+    start = time.monotonic()
+    try:
+        # Verify opened fd refers to expected inode/file type; refuse symlink.
+        st = os.fstat(fd)
+        import stat as stat_mod
+
+        if not stat_mod.S_ISREG(st.st_mode):
+            raise ResearchLockError(f"Lock path is not a regular file: {path}")
+        lock_mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        while True:
+            try:
+                fcntl.flock(fd, lock_mode | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except BlockingIOError:
+                if time.monotonic() - start >= timeout_seconds:
+                    existing = _read_metadata(fd)
+                    detail = ""
+                    if isinstance(existing, dict):
+                        detail = f" owner_metadata={json.dumps(existing, sort_keys=True)}"
+                    raise ResearchLockError(f"Lock busy: {lock_name}.{detail}") from None
+                time.sleep(min(poll_interval_seconds, 0.25))
+            except OSError as exc:
+                raise ResearchLockError(f"Unable to acquire lock {lock_name}: {exc}") from exc
+
+        # After acquiring lock, confirm we still hold the same inode we locked.
+        st_after = os.fstat(fd)
+        if st_after.st_ino != st.st_ino or st_after.st_dev != st.st_dev:
+            raise ResearchLockError("Lock file inode changed during acquisition")
+
+        metadata = LockOwnerMetadata(
+            pid=os.getpid(),
+            host=_sanitize_metadata_text(socket.gethostname(), max_length=64) or "unknown",
+            acquired_at_utc=datetime.now(UTC).isoformat(),
+            lock_name=_sanitize_metadata_text(lock_name, max_length=64) or "lock",
+            experiment_id=_sanitize_metadata_text(experiment_id),
+            manifest_sha256=_sanitize_metadata_text(manifest_sha256, max_length=64),
+        )
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, metadata.to_json().encode("utf-8"))
+            os.fsync(fd)
+        except OSError:
+            # Metadata is informational; lock is still held by kernel.
+            pass
+        yield _read_metadata(fd)
+    finally:
+        if acquired:
+            try:
+                # Clear metadata only if we still own the same inode.
+                cur = os.fstat(fd)
+                if cur.st_ino == st_after.st_ino and cur.st_dev == st_after.st_dev:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    os.ftruncate(fd, 0)
+                    os.fsync(fd)
+            except OSError:
+                pass
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+
+
+@contextmanager
+def research_experiment_lock(
+    evidence_root: Path,
+    *,
+    experiment_id: str | None = None,
+    manifest_sha256: str | None = None,
+    timeout_seconds: float = 0.0,
+) -> Iterator[None]:
+    lock_path = evidence_root / "locks" / "experiment.lock"
+    with advisory_lock(
+        lock_path,
+        lock_name="research_experiment",
+        exclusive=True,
+        timeout_seconds=timeout_seconds,
+        experiment_id=experiment_id,
+        manifest_sha256=manifest_sha256,
+    ):
+        yield
+
+
+@contextmanager
+def local_inference_lock(*, timeout_seconds: float = 0.0) -> Iterator[None]:
+    """Shared local-inference lock compatible with Stage 3B verification."""
+    with advisory_lock(
+        DEFAULT_LOCAL_INFERENCE_LOCK_PATH,
+        lock_name="local_inference",
+        exclusive=True,
+        timeout_seconds=timeout_seconds,
+    ):
+        yield
