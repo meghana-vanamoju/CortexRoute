@@ -1,0 +1,317 @@
+"""Offline preflight validation for controlled research execution (Stage 4B.2A).
+
+Offline preflight performs no provider authentication, no HTTP requests, and
+no inference. It does not report a provider as currently available based solely
+on historical evidence.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from cortexroute.domain import ProviderName
+from cortexroute.registry.pricing import PricingSnapshot, load_pricing_snapshot
+from cortexroute.research.harness.authorization import (
+    AuthorizationError,
+    ResearchExecutionAuthorization,
+    validate_authorization_for_manifest,
+)
+from cortexroute.research.harness.manifest_binding import (
+    ExperimentInputBinding,
+    ManifestBindingError,
+    load_and_validate_bound_inputs,
+)
+from cortexroute.research.schemas.common import SensitivityClass
+from cortexroute.research.schemas.manifest import ExperimentManifest
+from cortexroute.research.storage import EvidenceStorageError, validate_external_evidence_dir
+
+INITIAL_RESEARCH_ALLOWLIST: frozenset[str] = frozenset(
+    {"ollama/llama3.2:latest", "groq/openai/gpt-oss-20b"}
+)
+DEFERRED_MODELS: frozenset[str] = frozenset(
+    {
+        "ollama/qwen3:8b",
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/google/gemma-4-26b-a4b-it:free",
+    }
+)
+
+
+class CostBoundKind(StrEnum):
+    DOCUMENTED_UPPER_BOUND = "documented_upper_bound"
+    CONSERVATIVE_ENGINEERING_ESTIMATE = "conservative_engineering_estimate"
+    PROVIDER_ENFORCED_FINANCIAL_LIMIT = "provider_enforced_financial_limit"
+    UNKNOWN_OR_UNRESOLVED = "unknown_or_unresolved"
+    NOT_APPLICABLE_LOCAL_API_BILLING = "not_applicable_local_api_billing"
+
+
+@dataclass(frozen=True)
+class CostBoundAssessment:
+    provider: ProviderName
+    model_key: str
+    kind: CostBoundKind
+    dispatch_allowed: bool
+    reason: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PreflightIssue:
+    severity: str  # error|warning
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class OfflinePreflightResult:
+    ok: bool
+    issues: tuple[PreflightIssue, ...]
+    cost_bounds: tuple[CostBoundAssessment, ...]
+    checked_at_utc: datetime
+
+
+def assess_cost_bound(*, provider: ProviderName, model_key: str) -> CostBoundAssessment:
+    if provider is ProviderName.OLLAMA:
+        return CostBoundAssessment(
+            provider=provider,
+            model_key=model_key,
+            kind=CostBoundKind.NOT_APPLICABLE_LOCAL_API_BILLING,
+            dispatch_allowed=False,  # real execution not enabled in this milestone
+            reason=(
+                "Local Ollama API billing is not applicable; "
+                "local compute cost is tracked separately."
+            ),
+            details={"real_execution_enabled": False},
+        )
+    if provider is ProviderName.GROQ and model_key == "groq/openai/gpt-oss-20b":
+        return CostBoundAssessment(
+            provider=provider,
+            model_key=model_key,
+            kind=CostBoundKind.UNKNOWN_OR_UNRESOLVED,
+            dispatch_allowed=False,
+            reason=(
+                "Groq cost bound unresolved: character/token heuristics and low reasoning effort "
+                "are not guaranteed upper bounds. Fail closed."
+            ),
+            details={"blocker": "groq_cost_bound_unresolved"},
+        )
+    return CostBoundAssessment(
+        provider=provider,
+        model_key=model_key,
+        kind=CostBoundKind.UNKNOWN_OR_UNRESOLVED,
+        dispatch_allowed=False,
+        reason="No approved cost bound for provider/model.",
+    )
+
+
+def _issue(severity: str, code: str, message: str) -> PreflightIssue:
+    return PreflightIssue(severity=severity, code=code, message=message)
+
+
+def run_offline_preflight(
+    *,
+    manifest: ExperimentManifest,
+    binding: ExperimentInputBinding,
+    authorization: ResearchExecutionAuthorization | None,
+    dataset_base_dir: Path,
+    evidence_root: Path,
+    repo_root: Path | None = None,
+    pricing_snapshot: PricingSnapshot | None = None,
+    pricing_snapshot_path: str | Path | None = None,
+    now_utc: datetime | None = None,
+) -> OfflinePreflightResult:
+    now = now_utc or datetime.now(UTC)
+    issues: list[PreflightIssue] = []
+    cost_bounds: list[CostBoundAssessment] = []
+
+    # Manifest integrity
+    try:
+        ExperimentManifest.model_validate(manifest.model_dump(mode="json"))
+    except Exception as exc:  # noqa: BLE001
+        issues.append(
+            _issue("error", "manifest_invalid", f"Manifest integrity check failed: {exc}")
+        )
+
+    # Binding and actual content validation
+    snapshot = None
+    try:
+        snapshot = load_and_validate_bound_inputs(
+            manifest=manifest, binding=binding, base_dir=dataset_base_dir
+        )
+    except ManifestBindingError as exc:
+        issues.append(_issue("error", "binding_invalid", str(exc)))
+    except Exception as exc:  # noqa: BLE001
+        issues.append(_issue("error", "binding_load_failed", f"Failed to load bound inputs: {exc}"))
+
+    # Authorization
+    if authorization is None:
+        issues.append(_issue("error", "authorization_missing", "Authorization is required"))
+    else:
+        try:
+            validate_authorization_for_manifest(
+                authorization,
+                manifest,
+                query_dataset_sha256=binding.query_dataset_sha256,
+                annotation_dataset_sha256=binding.annotation_dataset_sha256,
+                approved_evidence_root=evidence_root,
+                now_utc=now,
+            )
+        except AuthorizationError as exc:
+            issues.append(_issue("error", "authorization_invalid", str(exc)))
+        except Exception as exc:  # noqa: BLE001
+            issues.append(_issue("error", "authorization_check_failed", str(exc)))
+
+    # Allowlist
+    for model in manifest.allowed_models:
+        if model not in INITIAL_RESEARCH_ALLOWLIST:
+            issues.append(
+                _issue(
+                    "error",
+                    "model_not_allowlisted",
+                    f"Model not in initial research allowlist: {model}",
+                )
+            )
+        if model in DEFERRED_MODELS:
+            issues.append(_issue("error", "model_deferred", f"Model deferred: {model}"))
+
+    # Provider/model pair consistency
+    for model in manifest.allowed_models:
+        if "/" not in model:
+            issues.append(_issue("error", "model_key_invalid", f"Invalid model key: {model}"))
+            continue
+        provider = model.split("/", 1)[0]
+        try:
+            ProviderName(provider)
+        except Exception:  # noqa: BLE001
+            issues.append(
+                _issue("error", "provider_unknown", f"Unknown provider in model key: {model}")
+            )
+
+    # Cost bounds
+    for model in manifest.allowed_models:
+        provider_name = model.split("/", 1)[0]
+        try:
+            provider = ProviderName(provider_name)
+        except Exception:  # noqa: BLE001
+            provider = ProviderName.OLLAMA
+        assessment = assess_cost_bound(provider=provider, model_key=model)
+        cost_bounds.append(assessment)
+        if assessment.kind == CostBoundKind.UNKNOWN_OR_UNRESOLVED:
+            issues.append(
+                _issue(
+                    "error",
+                    "cost_bound_unresolved",
+                    f"{model}: {assessment.reason}",
+                )
+            )
+        if assessment.kind == CostBoundKind.NOT_APPLICABLE_LOCAL_API_BILLING:
+            # Local billing not applicable; real execution still disabled in this milestone.
+            pass
+
+    # Pricing snapshot
+    try:
+        snap = pricing_snapshot or load_pricing_snapshot(pricing_snapshot_path)
+    except Exception as exc:  # noqa: BLE001
+        issues.append(
+            _issue("error", "pricing_snapshot_invalid", f"Pricing snapshot invalid: {exc}")
+        )
+        snap = None
+    if snap is not None:
+        # Basic freshness/usability checks for cloud models.
+        for model in manifest.allowed_models:
+            provider_name = model.split("/", 1)[0]
+            if provider_name == ProviderName.OLLAMA.value:
+                continue
+            entry = snap.get(provider_name, model)
+            if entry is None:
+                issues.append(_issue("error", "pricing_missing", f"Missing pricing entry: {model}"))
+                continue
+            if not snap.is_usable(entry, today=now.date()):
+                issues.append(
+                    _issue("error", "pricing_unusable", f"Pricing unusable/stale: {model}")
+                )
+
+    # Evidence storage eligibility
+    try:
+        resolved_root = validate_external_evidence_dir(
+            evidence_root, repo_root=repo_root, create=False
+        )
+        if not resolved_root.exists():
+            issues.append(
+                _issue("error", "evidence_storage_missing", "Evidence root does not exist")
+            )
+    except EvidenceStorageError as exc:
+        issues.append(_issue("error", "evidence_storage_ineligible", str(exc)))
+    except Exception as exc:  # noqa: BLE001
+        issues.append(_issue("error", "evidence_storage_check_failed", str(exc)))
+
+    # Budget / request limits
+    if manifest.limits.max_requests < 1:
+        issues.append(_issue("error", "budget_invalid", "max_requests must be >= 1"))
+    try:
+        per_req = Decimal(manifest.limits.max_estimated_cost_usd_per_request)
+        agg = Decimal(manifest.limits.max_estimated_cost_usd_aggregate)
+        if per_req < 0 or agg < 0 or per_req > agg:
+            issues.append(_issue("error", "budget_invalid", "Invalid budget limits"))
+    except Exception:  # noqa: BLE001
+        issues.append(_issue("error", "budget_invalid", "Budget limits not parseable"))
+
+    # Warm-up allowance
+    if authorization is not None and authorization.approved_warmup_requests > 0:
+        if "warmup" not in authorization.execution_scope.lower():
+            issues.append(
+                _issue("error", "warmup_unapproved", "Warm-up requests not in authorized scope")
+            )
+
+    # Duplicate review decisions
+    if binding.duplicate_reviews_path is None:
+        issues.append(
+            _issue("warning", "duplicate_reviews_missing", "No duplicate review artifact bound")
+        )
+    if snapshot is not None and snapshot.validation_report is not None:
+        if snapshot.validation_report.status != "pass":
+            issues.append(
+                _issue("error", "validation_report_not_pass", "Bound validation report is not pass")
+            )
+
+    # Data sensitivity metadata
+    if snapshot is not None:
+        for ann in snapshot.annotations:
+            if ann.sensitivity_class not in {
+                SensitivityClass.LOW,
+                SensitivityClass.MODERATE,
+                SensitivityClass.HIGH,
+            }:
+                issues.append(
+                    _issue(
+                        "error", "sensitivity_invalid", f"Invalid sensitivity for {ann.query_id}"
+                    )
+                )
+            # Cloud candidates must remain low sensitivity unless explicitly approved.
+            if ann.sensitivity_class != SensitivityClass.LOW:
+                issues.append(
+                    _issue(
+                        "warning",
+                        "sensitivity_requires_review",
+                        f"{ann.query_id} has {ann.sensitivity_class.value} sensitivity; "
+                        "cloud execution requires explicit approval",
+                    )
+                )
+
+    # Locking prerequisites / resource policy config - static checks only
+    if manifest.environment_policy.retries_enabled or manifest.environment_policy.fallback_enabled:
+        issues.append(_issue("error", "policy_invalid", "Retries/fallback must be disabled"))
+    if manifest.limits.cloud_concurrency != 1:
+        issues.append(
+            _issue("warning", "concurrency_unexpected", "Cloud concurrency should be 1 for pilot")
+        )
+
+    ok = not any(i.severity == "error" for i in issues)
+    return OfflinePreflightResult(
+        ok=ok, issues=tuple(issues), cost_bounds=tuple(cost_bounds), checked_at_utc=now
+    )
