@@ -150,3 +150,38 @@ Focused Q1 validation added deterministic fault-injection and independent-proces
 - A lock pathname can be replaced before open with a different inode; because `flock` is inode-based, cooperating processes may accidentally acquire separate locks if replacement occurs and both processes lock different inodes. This is an inherent advisory-lock/pathname limitation. Do not replace active lock files.
 - Advisory locks provide no protection against malicious local admin/root or non-cooperating same-user processes.
 - Stage 3B `FileProcessLock` and research `advisory_lock` are compatible when targeting the same lock path, but `FileProcessLock` has weaker pre/post validation; shared-lock use should prefer the hardened research lock for new research paths.
+
+## Q2 authorization, binding, accounting quality gate (focused)
+
+### Authorization integrity guarantees
+- `ResearchExecutionAuthorization` is immutable, versioned, checksummed, and validated against manifest/binding/dataset checksums, evidence root, provider/model scope, and request/cost/warm-up limits.
+- Expiry boundary is fail-closed (`now >= expires_at_utc` rejected). Future-dated auth is rejected. Missing/invalid confirmation is rejected.
+- Revalidation must occur immediately before any future dispatch. CLI flags/env vars/manifest mutation cannot extend an approved authorization.
+
+### Deep-immutability guarantees and limitations
+- Frozen Pydantic models prevent field reassignment; nested dict/list containers are deep-frozen (FrozenDict/tuples) in authorization/binding snapshots to prevent in-place mutation.
+- `ValidatedInputSnapshot` deep-freezes duplicate-review dicts. Python object.__setattr__ on frozen dataclasses remains a language-level escape hatch; code must not use it outside controlled constructors.
+
+### Accounting invariants
+- Authoritative append-only JSONL ledger; records checksummed, monotonic seq, unique transaction id. Reservation appends require `AccountingLimits` and are checked atomically under the ledger lock.
+- Unknown monetary cost is not zero. Decimal-only accounting; non-finite/negative/invalid monetary values rejected. Actual billed cost requires evidence ref.
+- Uncertain reservations remain reserved until explicit evidence-backed reconciliation; no auto-release.
+
+### Concurrent reservation behavior
+- `append_checked` performs load/validate/limit-check/append inside one advisory lock. Concurrent spawn-process reservations competing for final budget/request/model/warm-up allowance allow at most the permitted reservations to succeed.
+- Public reservation appends without limits fail closed.
+
+### Ledger corruption detection and durability uncertainty
+- Load fails closed on invalid JSON, checksum mismatch, sequence gap/duplicate/non-monotonic, duplicate tx, and illegal transitions.
+- Sequence/checksum validation does not prove absence of valid suffix truncation without a trusted external anchor.
+- Append write/fsync/dir-fsync failures are reported as durability uncertain; callers must not blindly retry uncertain reservations.
+
+### Reconciliation and reservation-release contract
+- `RESERVED -> DISPATCHED|FAILED|UNCERTAIN`; `DISPATCHED -> COMPLETED|FAILED|UNCERTAIN`; `UNCERTAIN -> RECONCILED|COMPLETED|FAILED`; terminal states have no outgoing transitions.
+- Durable dispatch intent is not proof of provider receipt. Uncertain reservations require explicit reconciliation evidence before releasing financial reservation.
+
+### Remaining real-execution blockers
+- Groq cost bound remains `UNKNOWN_OR_UNRESOLVED`; Groq real execution fail-closed.
+- No authorized Stage 4B.2B runner/dispatch/reconciliation runtime implemented.
+- Authorization remains operational, not cryptographic. Advisory locks and storage are not protection against malicious local admin/same-user attacker.
+- Coverage targets for auth/binding/accounting not fully met in this pass; see Q2 report for uncovered branches.
