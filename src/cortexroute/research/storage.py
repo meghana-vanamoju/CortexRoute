@@ -249,13 +249,15 @@ def _write_fd_atomically(
     if _lexists(path):
         if path.is_symlink():
             raise EvidenceStorageError("Refusing to write through symlink")
-        if not overwrite:
-            raise EvidenceStorageError(f"Refusing to overwrite existing artifact: {path}")
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode):
             raise EvidenceStorageError(f"Target is not a regular file: {path}")
         if hasattr(os, "getuid") and st.st_uid != os.getuid():
             raise EvidenceStorageError(f"Target has unexpected owner: {path}")
+        if st.st_nlink > 1:
+            raise EvidenceStorageError(f"Refusing to write hard-linked target: {path}")
+        if not overwrite:
+            raise EvidenceStorageError(f"Refusing to overwrite existing artifact: {path}")
 
     tmp = _safe_tmp_path(path)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -300,7 +302,12 @@ def _write_fd_atomically(
             raise EvidenceStorageError(f"Published artifact has unexpected owner: {published}")
         if stat.S_IMODE(st.st_mode) & 0o077:
             raise EvidenceStorageError(f"Published artifact permissions are unsafe: {published}")
-        _fsync_dir(published.parent)
+        try:
+            _fsync_dir(published.parent)
+        except Exception as exc:
+            raise EvidenceStorageError(
+                f"Artifact published but directory fsync failed; durability uncertain: {published}"
+            ) from exc
     except Exception:
         if fd != -1:
             try:
@@ -363,6 +370,8 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
             raise EvidenceStorageError(f"Ledger target is not a regular file: {path}")
         if hasattr(os, "getuid") and st.st_uid != os.getuid():
             raise EvidenceStorageError(f"Ledger target has unexpected owner: {path}")
+        if st.st_nlink > 1:
+            raise EvidenceStorageError(f"Refusing to append to hard-linked target: {path}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -372,13 +381,25 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise EvidenceStorageError(f"Ledger target is not a regular file: {path}")
+        if st.st_nlink > 1:
+            raise EvidenceStorageError(f"Refusing to append to hard-linked target: {path}")
         line = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            fd = -1
-            f.write(line)
-            f.flush()
-            os.fsync(f.fileno())
-        _fsync_dir(path.parent)
+        try:
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                fd = -1
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
+        except Exception as exc:
+            raise EvidenceStorageError(
+                f"Append write/fsync failed; durability uncertain: {path}"
+            ) from exc
+        try:
+            _fsync_dir(path.parent)
+        except Exception as exc:
+            raise EvidenceStorageError(
+                f"Append written but directory fsync failed; durability uncertain: {path}"
+            ) from exc
     except Exception:
         if fd != -1:
             try:
