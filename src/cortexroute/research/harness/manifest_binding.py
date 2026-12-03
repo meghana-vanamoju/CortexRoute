@@ -255,11 +255,102 @@ def _load_duplicate_reviews(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _validate_strict_report_binding(
+    *,
+    report: DatasetValidationReport,
+    manifest: ExperimentManifest,
+    binding: ExperimentInputBinding,
+    q_file_sha: str,
+    a_file_sha: str,
+) -> None:
+    from cortexroute.research.ids import validate_sha256
+
+    checksums = report.input_checksums or {}
+    canonical_q = "query_dataset_sha256"
+    canonical_a = "annotation_dataset_sha256"
+    q_aliases = ("query_sha256", "queries_sha256")
+    a_aliases = ("annotation_sha256", "annotations_sha256")
+
+    missing: list[str] = []
+    if canonical_q not in checksums:
+        missing.append(canonical_q)
+    if canonical_a not in checksums:
+        missing.append(canonical_a)
+    if missing:
+        raise ManifestBindingError(
+            "Validation report missing required input checksums: " + ", ".join(missing)
+        )
+
+    # Validate canonical checksums are well-formed and match actual bound inputs.
+    try:
+        q_declared = validate_sha256(checksums[canonical_q], canonical_q)
+        a_declared = validate_sha256(checksums[canonical_a], canonical_a)
+    except Exception as exc:
+        raise ManifestBindingError(f"Validation report checksum malformed: {exc}") from exc
+    if q_declared != q_file_sha:
+        raise ManifestBindingError("Validation report query checksum mismatch")
+    if a_declared != a_file_sha:
+        raise ManifestBindingError("Validation report annotation checksum mismatch")
+
+    # Reject conflicting aliases if present.
+    for k in q_aliases:
+        if k in checksums:
+            try:
+                v = validate_sha256(checksums[k], k)
+            except Exception as exc:
+                raise ManifestBindingError(f"Validation report checksum malformed: {exc}") from exc
+            if v != q_declared:
+                raise ManifestBindingError("Validation report conflicting query checksum alias")
+    for k in a_aliases:
+        if k in checksums:
+            try:
+                v = validate_sha256(checksums[k], k)
+            except Exception as exc:
+                raise ManifestBindingError(f"Validation report checksum malformed: {exc}") from exc
+            if v != a_declared:
+                raise ManifestBindingError(
+                    "Validation report conflicting annotation checksum alias"
+                )
+
+    # Dataset version binding
+    if report.dataset_version != manifest.dataset_version:
+        raise ManifestBindingError("Validation report dataset_version mismatch")
+
+    # The report must not declare pass if it contains error issues.
+    if any(i.severity == "error" for i in report.issues):
+        raise ManifestBindingError("Validation report declares pass but contains error issues")
+    if report.status == "pass":
+        failed_checks = [k for k, v in (report.checks or {}).items() if v is False]
+        if failed_checks:
+            raise ManifestBindingError("Validation report declares pass despite failed checks")
+
+    # Optional consistency checks when report carries binding metadata.
+    report_checks = report.checks or {}
+    dr_decisions = report_checks.get("duplicate_review_decisions")
+    if isinstance(dr_decisions, dict) and binding.duplicate_review_decisions:
+        if dict(dr_decisions) != dict(binding.duplicate_review_decisions):
+            raise ManifestBindingError("Validation report duplicate-review decisions mismatch")
+    prov = report_checks.get("dataset_provenance")
+    if isinstance(prov, dict):
+        if prov.get("synthetic_fixture") is not None and bool(
+            prov.get("synthetic_fixture")
+        ) != bool(binding.dataset_provenance.synthetic_fixture):
+            raise ManifestBindingError("Validation report provenance metadata mismatch")
+        if prov.get("human_authored") is not None and bool(prov.get("human_authored")) != bool(
+            binding.dataset_provenance.human_authored
+        ):
+            raise ManifestBindingError("Validation report provenance metadata mismatch")
+    sens = report_checks.get("sensitivity_review")
+    if isinstance(sens, dict) and sens.get("status") == "fail":
+        raise ManifestBindingError("Validation report sensitivity review inconsistent")
+
+
 def load_and_validate_bound_inputs(
     *,
     manifest: ExperimentManifest,
     binding: ExperimentInputBinding,
     base_dir: Path,
+    strict_report_binding: bool = False,
 ) -> ValidatedInputSnapshot:
     if binding.manifest_sha256 != manifest.checksum_sha256:
         raise ManifestBindingError("Manifest checksum mismatch")
@@ -314,12 +405,23 @@ def load_and_validate_bound_inputs(
         checksums = report.input_checksums or {}
         q_keys = ("query_dataset_sha256", "query_sha256", "queries_sha256")
         a_keys = ("annotation_dataset_sha256", "annotation_sha256", "annotations_sha256")
-        for k in q_keys:
-            if k in checksums and checksums[k] != q_file_sha:
-                raise ManifestBindingError("Validation report query checksum mismatch")
-        for k in a_keys:
-            if k in checksums and checksums[k] != a_file_sha:
-                raise ManifestBindingError("Validation report annotation checksum mismatch")
+        if strict_report_binding:
+            _validate_strict_report_binding(
+                report=report,
+                manifest=manifest,
+                binding=binding,
+                q_file_sha=q_file_sha,
+                a_file_sha=a_file_sha,
+            )
+        else:
+            for k in q_keys:
+                if k in checksums and checksums[k] != q_file_sha:
+                    raise ManifestBindingError("Validation report query checksum mismatch")
+            for k in a_keys:
+                if k in checksums and checksums[k] != a_file_sha:
+                    raise ManifestBindingError("Validation report annotation checksum mismatch")
+    elif strict_report_binding:
+        raise ManifestBindingError("Validation report required for strict empirical preflight")
 
     reviews: tuple[dict[str, Any], ...] = ()
     reviews_sha: str | None = None
