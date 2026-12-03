@@ -25,10 +25,15 @@ from cortexroute.research.schemas.common import (
     ResearchStrictModel,
     SchemaVersion,
     bounded_text,
+    deep_freeze,
     finite_decimal,
     utc_datetime,
 )
-from cortexroute.research.storage import append_jsonl_safe
+from cortexroute.research.storage import (
+    append_jsonl_safe,
+    atomic_write_json_safe,
+    atomic_write_text_safe,
+)
 
 USD_QUANT = Decimal("0.000001")
 
@@ -72,6 +77,98 @@ class AccountingLimits:
             per_request_cost_ceiling_usd=Decimal(authorization.per_request_cost_ceiling_usd),
             aggregate_cost_ceiling_usd=Decimal(authorization.aggregate_cost_ceiling_usd),
             max_warmup_requests=authorization.approved_warmup_requests,
+        )
+
+
+class AccountingPolicyBinding(HashedRecord):
+    """Durable authorized accounting-policy binding for empirical preflight/execution.
+
+    Persisted next to the ledger to prevent silent policy replacement across restarts.
+    Checksums provide integrity, not cryptographic operator authenticity.
+    """
+
+    schema_version: SchemaVersion = SchemaVersion.V1_0
+    experiment_id: str
+    manifest_sha256: str
+    manifest_binding_sha256: str
+    authorization_id: str
+    authorization_sha256: str
+    allowed_provider_model_pairs: tuple[str, ...] = Field(min_length=1)
+    max_total_requests: int = Field(ge=1, le=10_000)
+    max_requests_per_model: dict[str, int] = Field(default_factory=dict)
+    max_warmup_requests: int = Field(ge=0, le=10_000)
+    per_request_cost_ceiling_usd: str
+    aggregate_cost_ceiling_usd: str
+    policy_version: str = "stage4b2a-q3-v1"
+
+    @field_validator(
+        "experiment_id",
+        "manifest_sha256",
+        "manifest_binding_sha256",
+        "authorization_id",
+        "authorization_sha256",
+        "policy_version",
+        "per_request_cost_ceiling_usd",
+        "aggregate_cost_ceiling_usd",
+    )
+    @classmethod
+    def _ids(cls, value: Any, info: Any) -> str:
+        return bounded_text(value, info.field_name, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def _validate(self, info: ValidationInfo) -> AccountingPolicyBinding:
+        object.__setattr__(
+            self, "max_requests_per_model", deep_freeze(dict(self.max_requests_per_model))
+        )
+        object.__setattr__(
+            self,
+            "allowed_provider_model_pairs",
+            deep_freeze(tuple(self.allowed_provider_model_pairs)),
+        )
+        ctx = info.context
+        if isinstance(ctx, dict) and ctx.get("skip_checksum"):
+            return self
+        expected = record_checksum(self.model_dump(mode="json"))
+        if self.checksum_sha256 != expected:
+            raise ValueError("checksum_sha256 does not match canonical record content")
+        return self
+
+    @classmethod
+    def build(cls, **data: Any) -> AccountingPolicyBinding:
+        payload = dict(data)
+        payload["checksum_sha256"] = "0" * 64
+        obj = cls.model_validate(payload, context={"skip_checksum": True})
+        payload["checksum_sha256"] = record_checksum(obj.model_dump(mode="json"))
+        return cls.model_validate(payload)
+
+    @classmethod
+    def from_authorization(
+        cls, *, manifest: Any, binding: Any, authorization: Any
+    ) -> AccountingPolicyBinding:
+        return cls.build(
+            experiment_id=manifest.experiment_id,
+            manifest_sha256=manifest.checksum_sha256,
+            manifest_binding_sha256=binding.checksum_sha256,
+            authorization_id=authorization.approval_id,
+            authorization_sha256=authorization.checksum_sha256,
+            allowed_provider_model_pairs=tuple(
+                sorted(str(p) for p in (authorization.allowed_provider_model_pairs or []))
+            ),
+            max_total_requests=authorization.max_total_requests,
+            max_requests_per_model=dict(authorization.max_requests_per_model),
+            max_warmup_requests=authorization.approved_warmup_requests,
+            per_request_cost_ceiling_usd=str(authorization.per_request_cost_ceiling_usd),
+            aggregate_cost_ceiling_usd=str(authorization.aggregate_cost_ceiling_usd),
+            policy_version="stage4b2a-q3-v1",
+        )
+
+    def to_limits(self) -> AccountingLimits:
+        return AccountingLimits(
+            max_total_requests=self.max_total_requests,
+            max_requests_per_model=dict(self.max_requests_per_model),
+            per_request_cost_ceiling_usd=Decimal(self.per_request_cost_ceiling_usd),
+            aggregate_cost_ceiling_usd=Decimal(self.aggregate_cost_ceiling_usd),
+            max_warmup_requests=self.max_warmup_requests,
         )
 
 
@@ -214,6 +311,12 @@ class AccountingLedger:
     bound_experiment_id: str | None = None
     bound_limits: AccountingLimits | None = None
     _limits_bound: bool = False
+    policy_binding: AccountingPolicyBinding | None = None
+    _policy_binding_loaded: bool = False
+
+    @property
+    def policy_binding_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".policy.json")
 
     def bind(self, *, experiment_id: str, limits: AccountingLimits) -> None:
         if self._limits_bound:
@@ -226,14 +329,97 @@ class AccountingLedger:
         self.bound_limits = limits
         self._limits_bound = True
 
+    def load_policy_binding(self) -> AccountingPolicyBinding | None:
+        p = self.policy_binding_path
+        if not p.exists():
+            self.policy_binding = None
+            self._policy_binding_loaded = True
+            return None
+        try:
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            binding = AccountingPolicyBinding.model_validate(payload)
+        except Exception as exc:
+            raise AccountingError(f"Invalid accounting policy binding: {exc}") from exc
+        self.policy_binding = binding
+        self._policy_binding_loaded = True
+        self.bound_experiment_id = binding.experiment_id
+        self.bound_limits = binding.to_limits()
+        self._limits_bound = True
+        return binding
+
+    def bind_authorized(self, binding: AccountingPolicyBinding) -> AccountingPolicyBinding:
+        with self._lock():
+            existing = self.load_policy_binding()
+            if existing is not None:
+                if existing.model_dump(mode="json") != binding.model_dump(mode="json"):
+                    raise AccountingError(
+                        "Accounting policy binding mismatch; "
+                        "restart cannot replace authorized limits"
+                    )
+                if not self.path.exists():
+                    raise AccountingError("Missing initialized ledger")
+                return existing
+            # No existing binding - initialize durably.
+            atomic_write_json_safe(self.policy_binding_path, binding.model_dump(mode="json"))
+            if not self.path.exists():
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text_safe(self.path, "", overwrite=False)
+            self.policy_binding = binding
+            self._policy_binding_loaded = True
+            self.bound_experiment_id = binding.experiment_id
+            self.bound_limits = binding.to_limits()
+            self._limits_bound = True
+            return binding
+
+    def require_authorized_binding(
+        self, expected: AccountingPolicyBinding
+    ) -> AccountingPolicyBinding:
+        with self._lock():
+            existing = self.load_policy_binding()
+            if existing is None:
+                raise AccountingError(
+                    "Missing accounting policy binding for initialized/authorized ledger"
+                )
+            if existing.model_dump(mode="json") != expected.model_dump(mode="json"):
+                raise AccountingError("Accounting policy binding mismatch")
+            return existing
+
     def _lock(self) -> AbstractContextManager[dict[str, Any] | None]:
         lock = self.lock_path or self.path.with_name(self.path.name + ".lock")
         return advisory_lock(
             lock, lock_name="accounting_ledger", exclusive=True, timeout_seconds=5.0
         )
 
+    def is_initialized(self) -> bool:
+        return self.policy_binding_path.exists()
+
+    def initialize_authorized(self, binding: AccountingPolicyBinding) -> AccountingPolicyBinding:
+        with self._lock():
+            existing = self.load_policy_binding()
+            if existing is not None:
+                if existing.model_dump(mode="json") != binding.model_dump(mode="json"):
+                    raise AccountingError("Accounting policy binding mismatch on initialization")
+                # already initialized; ensure ledger exists
+                if not self.path.exists():
+                    raise AccountingError("Missing initialized ledger")
+                return existing
+            # new initialization: write policy binding then create empty ledger if missing
+            atomic_write_json_safe(self.policy_binding_path, binding.model_dump(mode="json"))
+            if not self.path.exists():
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text_safe(self.path, "", overwrite=False)
+            self.policy_binding = binding
+            self._policy_binding_loaded = True
+            self.bound_experiment_id = binding.experiment_id
+            self.bound_limits = binding.to_limits()
+            self._limits_bound = True
+            return binding
+
     def load(self) -> list[AccountingRecord]:
         if not self.path.exists():
+            # If an authorized/persisted policy binding exists, missing ledger is fail-closed.
+            if self.policy_binding_path.exists() or self.policy_binding is not None:
+                raise AccountingError("Missing initialized ledger")
             return []
         records: list[AccountingRecord] = []
         with self.path.open("r", encoding="utf-8") as f:
@@ -407,6 +593,8 @@ class AccountingLedger:
         self, record: AccountingRecord, *, limits: AccountingLimits | None = None
     ) -> None:
         with self._lock():
+            if not self._policy_binding_loaded:
+                self.load_policy_binding()
             if (
                 self.bound_experiment_id is not None
                 and record.experiment_id != self.bound_experiment_id
