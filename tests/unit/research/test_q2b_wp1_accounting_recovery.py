@@ -203,7 +203,11 @@ def test_wp1_dir_fsync_failure_reports_uncertain(
     def bad_dir_fsync(path: Path) -> None:
         raise OSError("dir fsync failed")
 
+    def bad_dir_fsync_fd(fd: int, path_hint: Path | None = None) -> None:
+        raise OSError("dir fsync failed")
+
     monkeypatch.setattr(storage_mod, "_fsync_dir", bad_dir_fsync)
+    monkeypatch.setattr(storage_mod, "_fsync_dir_fd", bad_dir_fsync_fd)
     with pytest.raises(Exception, match="durability uncertain"):
         ledger.append_checked(
             _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=limits
@@ -335,16 +339,22 @@ def test_wp1_uncertain_dir_fsync_restart_blocks_blind_retry(
     ledger_path = tmp_path / "ledger.jsonl"
     limits = _limits()
     real_dir_fsync = storage_mod._fsync_dir
+    real_dir_fsync_fd = storage_mod._fsync_dir_fd
 
     def bad_dir_fsync(path: Path) -> None:
         raise OSError("dir fsync failed")
 
+    def bad_dir_fsync_fd(fd: int, path_hint: Path | None = None) -> None:
+        raise OSError("dir fsync failed")
+
     monkeypatch.setattr(storage_mod, "_fsync_dir", bad_dir_fsync)
+    monkeypatch.setattr(storage_mod, "_fsync_dir_fd", bad_dir_fsync_fd)
     with pytest.raises(Exception, match="durability uncertain"):
         AccountingLedger(ledger_path).append_checked(
             _rec(1, "tx1", "obs1", None, AttemptReservationState.RESERVED), limits=limits
         )
     monkeypatch.setattr(storage_mod, "_fsync_dir", real_dir_fsync)
+    monkeypatch.setattr(storage_mod, "_fsync_dir_fd", real_dir_fsync_fd)
 
     # After restart, ledger is readable and contains the record - blind retry must be rejected
     recs = AccountingLedger(ledger_path).load()

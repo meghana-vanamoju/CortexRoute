@@ -45,7 +45,11 @@ def test_storage_dir_fsync_failure_after_publication_reports_uncertain(
     def bad_dir_fsync(path: Path) -> None:
         raise OSError("dir fsync failed")
 
+    def bad_dir_fsync_fd(fd: int, path_hint: Path | None = None) -> None:
+        raise OSError("dir fsync failed")
+
     monkeypatch.setattr(storage_mod, "_fsync_dir", bad_dir_fsync)
+    monkeypatch.setattr(storage_mod, "_fsync_dir_fd", bad_dir_fsync_fd)
     with pytest.raises(EvidenceStorageError, match="durability uncertain"):
         atomic_write_text_safe(target, "hello")
     # publication already happened
@@ -94,10 +98,10 @@ def test_storage_permission_error_during_file_creation(
     target = tmp_path / "a.txt"
     real_open = os.open
 
-    def bad_open(path: Any, flags: int, mode: int = 0o777) -> int:
+    def bad_open(path: Any, flags: int, mode: int = 0o777, *args: Any, **kwargs: Any) -> int:
         if str(path).endswith(".tmp"):
             raise PermissionError("denied")
-        return real_open(path, flags, mode)
+        return real_open(path, flags, mode, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", bad_open)
     with pytest.raises(PermissionError):
@@ -121,7 +125,7 @@ def test_storage_checkpoint_preserved_when_replace_fails(
     target = tmp_path / "ckpt.json"
     atomic_write_json_safe(target, {"v": 1})
 
-    def bad_replace(src: Any, dst: Any) -> None:
+    def bad_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
         raise OSError("replace failed")
 
     monkeypatch.setattr(os, "replace", bad_replace)
@@ -154,7 +158,7 @@ def test_storage_permission_error_during_publication(
 ) -> None:
     target = tmp_path / "a.txt"
 
-    def bad_replace(src: Any, dst: Any) -> None:
+    def bad_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
         raise PermissionError("replace denied")
 
     monkeypatch.setattr(os, "replace", bad_replace)
@@ -307,7 +311,11 @@ def test_storage_append_dir_fsync_failure_reports_uncertain(
     def bad_dir_fsync(path: Path) -> None:
         raise OSError("dir fsync failed")
 
+    def bad_dir_fsync_fd(fd: int, path_hint: Path | None = None) -> None:
+        raise OSError("dir fsync failed")
+
     monkeypatch.setattr(storage_mod, "_fsync_dir", bad_dir_fsync)
+    monkeypatch.setattr(storage_mod, "_fsync_dir_fd", bad_dir_fsync_fd)
     with pytest.raises(EvidenceStorageError, match="durability uncertain"):
         append_jsonl_safe(target, {"seq": 1})
     # line was written and file fsynced before dir fsync
@@ -592,8 +600,8 @@ def test_storage_unsafe_temp_file_type_simulated(
     real_open = os.open
     opened: dict[str, int] = {}
 
-    def track_open(path: Any, flags: int, mode: int = 0o777) -> int:
-        fd = real_open(path, flags, mode)
+    def track_open(path: Any, flags: int, mode: int = 0o777, *args: Any, **kwargs: Any) -> int:
+        fd = real_open(path, flags, mode, *args, **kwargs)
         if str(path).endswith(".tmp"):
             opened["fd"] = fd
         return fd
@@ -968,6 +976,10 @@ def test_storage_fsync_dir_failure_raises(tmp_path: Path, monkeypatch: pytest.Mo
     def bad_dir(p: Path) -> None:
         raise OSError("x")
 
+    def bad_dir_fd(fd: int, path_hint: Path | None = None) -> None:
+        raise OSError("x")
+
     monkeypatch.setattr(storage_mod, "_fsync_dir", bad_dir)
+    monkeypatch.setattr(storage_mod, "_fsync_dir_fd", bad_dir_fd)
     with pytest.raises(EvidenceStorageError, match="durability uncertain"):
         atomic_write_text_safe(target, "x")

@@ -285,11 +285,13 @@ def _write_fd_atomically(
     tmp_name = _safe_tmp_path(path).name
     target_name = path.name
     fd = -1
+    tmp_created = False
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
         fd = os.open(tmp_name, flags, file_mode, dir_fd=dir_fd)
+        tmp_created = True
         _verify_fd_path(fd, path.parent / tmp_name)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             fd = -1  # fd now owned by file object
@@ -350,10 +352,11 @@ def _write_fd_atomically(
                 os.close(fd)
             except OSError:
                 pass
-        try:
-            os.unlink(tmp_name, dir_fd=dir_fd)
-        except OSError:
-            pass
+        if tmp_created:
+            try:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            except OSError:
+                pass
         raise
     finally:
         try:
