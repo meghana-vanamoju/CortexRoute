@@ -69,7 +69,9 @@ def _rec(
     )
 
 
-def _init_anchored(tmp_path: Path, *, with_record: bool = False) -> tuple[Path, Path, AccountingPolicyBinding]:
+def _init_anchored(
+    tmp_path: Path, *, with_record: bool = False
+) -> tuple[Path, Path, AccountingPolicyBinding]:
     ledger_path = tmp_path / "ledger.jsonl"
     anchor_path = tmp_path / "anchor" / "ledger.anchor.json"
     policy = _policy()
