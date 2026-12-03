@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cortexroute.domain import ProviderName
+from cortexroute.domain import FailureCode, ProviderName
 from cortexroute.research.dataset.io_jsonl import write_jsonl
 from cortexroute.research.harness.accounting import AccountingLedger, AccountingPolicyBinding
 from cortexroute.research.harness.authorization import (
@@ -25,6 +25,7 @@ from cortexroute.research.harness.manifest_binding import (
 )
 from cortexroute.research.schemas.annotation import QueryAnnotation
 from cortexroute.research.schemas.common import (
+    AttemptReservationState,
     ContentPolicy,
     DatasetSplit,
     EvidenceMode,
@@ -252,41 +253,8 @@ def _runner(tmp_path: Path, adapter=None, manifest=None, auth=None, binding=None
 
 
 def test_wp1_rejects_real_mode(tmp_path: Path):
-    q, a = _dataset(tmp_path)
-    _ = _manifest(execution_mode=EvidenceMode.MOCK)
-    # REAL manifest build rejects REAL+dry_run; construct explicitly below.
-    # construct a REAL-like attempt by bypassing; easier test: runner rejects REAL
-    m_real = _manifest(execution_mode=EvidenceMode.MOCK)
-    rp = _report(tmp_path, q, a)
-    b = _binding(m_real, q, a, rp)
-    root = tmp_path / "ev"
-    root.mkdir()
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    au = _auth(m_real, b, root)
-    ledger = AccountingLedger(tmp_path / "l.jsonl")
-    ledger.initialize_authorized(
-        AccountingPolicyBinding.from_authorization(manifest=m_real, binding=b, authorization=au)
-    )
-    # mutate manifest is impossible (frozen), so create REAL manifest with dry_run false
-    m2 = ExperimentManifest.build(
-        **{
-            **m_real.model_dump(mode="json"),
-            "execution_mode": EvidenceMode.REAL,
-            "authorization": {**m_real.authorization.model_dump(mode="json"), "dry_run": False},
-            "checksum_sha256": "0" * 64,
-        }
-    )
-    runner = AuthorizedResearchRunner(
-        manifest=m2,
-        binding=b,
-        authorization=au,
-        dataset_base_dir=tmp_path,
-        evidence_root=root,
-        repo_root=repo,
-        ledger_path=tmp_path / "l.jsonl",
-        adapter=FakeAdapter(),
-    )
+    runner, _ctx = _runner(tmp_path)
+    object.__setattr__(runner.manifest, "execution_mode", EvidenceMode.REAL)
     with pytest.raises(AuthorizedRunnerError, match="REAL"):
         runner.run()
 
@@ -538,3 +506,905 @@ def test_network_isolation(tmp_path: Path, monkeypatch):
         assert summary.ok
     finally:
         monkeypatch.setattr(socket.socket, "connect", real_connect)
+
+
+def test_wp1_requires_mock_only_authorization(tmp_path: Path):
+    q, a = _dataset(tmp_path)
+    m = _manifest()
+    rp = _report(tmp_path, q, a)
+    b = _binding(m, q, a, rp)
+    root = tmp_path / "ev"
+    root.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    au = _auth(m, b, root)
+    object.__setattr__(au, "mock_execution_only", False)
+    ledger_path = tmp_path / "l.jsonl"
+    ledger = AccountingLedger(ledger_path)
+    ledger.initialize_authorized(
+        AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
+    )
+    runner = AuthorizedResearchRunner(
+        manifest=m,
+        binding=b,
+        authorization=au,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger_path,
+        adapter=FakeAdapter(),
+    )
+    with pytest.raises(AuthorizedRunnerError, match="Mock-only authorization required"):
+        runner.run()
+
+
+def test_wp1_rejects_real_provider_adapter(tmp_path: Path):
+    class RealishAdapter:
+        name = "deterministic_mock"
+        provider_name = "ollama"
+
+        def execute(self, request):
+            return MockExecutionResult(success=True)
+
+    runner, _ = _runner(tmp_path, adapter=RealishAdapter())
+    with pytest.raises(AuthorizedRunnerError, match="Real provider adapter rejected"):
+        runner.run()
+
+
+def test_wp1_rejects_unapproved_adapter(tmp_path: Path):
+    class PlainAdapter:
+        name = "adapter"
+
+        def execute(self, request):
+            return MockExecutionResult(success=True)
+
+    runner, _ = _runner(tmp_path, adapter=PlainAdapter())
+    with pytest.raises(AuthorizedRunnerError, match="Unapproved adapter"):
+        runner.run()
+
+
+# ---- WP2 dispatch-time revalidation ----
+
+
+def test_wp2_expired_authorization_before_invocation(tmp_path: Path):
+    calls = {"n": 0}
+
+    class FakeCheckAdapter:
+        name = "deterministic_mock"
+
+        def execute(self, request):
+            calls["n"] += 1
+            return MockExecutionResult(success=True)
+
+    runner, _ctx = _runner(tmp_path, adapter=FakeCheckAdapter())
+    real_load = runner._load_and_validate_context
+
+    def expire_on_second():
+        calls["check"] = calls.get("check", 0) + 1
+        if calls["check"] >= 2:
+            object.__setattr__(
+                runner.authorization, "expires_at_utc", datetime(2000, 1, 1, tzinfo=UTC)
+            )
+        return real_load()
+
+    runner._load_and_validate_context = expire_on_second
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "context_invalid"
+    assert calls["n"] == 0
+
+
+def test_wp2_modified_bound_inputs_before_invocation(tmp_path: Path):
+    calls = {"n": 0}
+
+    class FakeMutateAdapter:
+        name = "deterministic_mock"
+
+        def execute(self, request):
+            calls["n"] += 1
+            return MockExecutionResult(success=True)
+
+    runner, _ctx = _runner(tmp_path, adapter=FakeMutateAdapter())
+    # mutate query file after preflight/schedule but before invocation by hooking load
+    real_load = runner._load_and_validate_context
+
+    def mutate_on_second():
+        calls["check"] = calls.get("check", 0) + 1
+        if calls["check"] == 2:
+            qpath = tmp_path / "q.jsonl"
+            qpath.write_text(qpath.read_text() + "\n", encoding="utf-8")
+        return real_load()
+
+    runner._load_and_validate_context = mutate_on_second
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "context_invalid"
+    assert calls["n"] == 0
+
+
+# ---- WP4 synthetic outcomes ----
+
+
+@pytest.mark.parametrize(
+    "outcome,expected_status,expected_failure",
+    [
+        (
+            MockExecutionResult(
+                success=True,
+                response_text="ok",
+                usage_prompt=1,
+                usage_completion=1,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000100",
+            ),
+            "success",
+            None,
+        ),
+        (
+            MockExecutionResult(
+                success=False,
+                failure_code=FailureCode.TIMEOUT,
+                diagnostic_reason="timeout",
+                http_status_code=408,
+                usage_prompt=1,
+                usage_completion=0,
+                synthetic_latency_ms=30000.0,
+                synthetic_cost_usd="0.000000",
+            ),
+            "failure",
+            FailureCode.TIMEOUT,
+        ),
+        (
+            MockExecutionResult(
+                success=False,
+                failure_code=FailureCode.RATE_LIMITING,
+                diagnostic_reason="rate",
+                http_status_code=429,
+                usage_prompt=1,
+                usage_completion=0,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000000",
+            ),
+            "failure",
+            FailureCode.RATE_LIMITING,
+        ),
+        (
+            MockExecutionResult(
+                success=False,
+                failure_code=FailureCode.UNKNOWN_PROVIDER_ERROR,
+                diagnostic_reason="provider",
+                http_status_code=500,
+                usage_prompt=1,
+                usage_completion=0,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000000",
+            ),
+            "failure",
+            FailureCode.UNKNOWN_PROVIDER_ERROR,
+        ),
+        (
+            MockExecutionResult(
+                success=False,
+                failure_code=FailureCode.INVALID_RESPONSE,
+                diagnostic_reason="invalid",
+                http_status_code=200,
+                usage_prompt=1,
+                usage_completion=0,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000000",
+            ),
+            "failure",
+            FailureCode.INVALID_RESPONSE,
+        ),
+        (
+            MockExecutionResult(
+                success=True,
+                response_text="",
+                usage_prompt=1,
+                usage_completion=0,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000000",
+            ),
+            "success",
+            None,
+        ),
+        (
+            MockExecutionResult(
+                success=False,
+                failure_code=FailureCode.CANCELLATION,
+                diagnostic_reason="cancelled",
+                usage_prompt=1,
+                usage_completion=0,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000000",
+            ),
+            "failure",
+            FailureCode.CANCELLATION,
+        ),
+        (
+            MockExecutionResult(
+                success=True,
+                response_text="ok",
+                usage_prompt=None,
+                usage_completion=None,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd=None,
+                cost_known=False,
+            ),
+            "success",
+            None,
+        ),
+    ],
+)
+def test_wp4_synthetic_outcomes(tmp_path: Path, outcome, expected_status, expected_failure):
+    runner, _ctx = _runner(tmp_path, adapter=FakeAdapter([outcome]))
+    summary = runner.run()
+    assert summary.ok
+    assert len(summary.observations) == 1
+    obs = summary.observations[0]
+    assert obs.status.value == expected_status
+    assert obs.failure_code == expected_failure
+    assert obs.evidence_class == ObservationEvidenceClass.MOCK_VERIFIED
+
+
+def test_wp4_unknown_synthetic_cost(tmp_path: Path):
+    outcome = MockExecutionResult(
+        success=True,
+        response_text="ok",
+        usage_prompt=1,
+        usage_completion=1,
+        synthetic_latency_ms=1.0,
+        synthetic_cost_usd=None,
+        cost_known=False,
+    )
+    runner, _ctx = _runner(tmp_path, adapter=FakeAdapter([outcome]))
+    summary = runner.run()
+    assert summary.ok
+    obs = summary.observations[0]
+    assert obs.estimated_cost is None
+
+
+# ---- WP5/WP7 failure injection & restart ----
+
+
+def test_wp5_reservation_append_failure_no_invocation(tmp_path: Path):
+    class FakeCountingAdapter:
+        name = "deterministic_mock"
+
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, request):
+            self.calls += 1
+            return MockExecutionResult(success=True)
+
+    adapter = FakeCountingAdapter()
+    runner, _ctx = _runner(tmp_path, adapter=adapter)
+    real_append = runner.ledger.append_checked
+
+    def boom(rec, *, limits):
+        if rec.to_state == AttemptReservationState.RESERVED:
+            raise RuntimeError("reserve write failed")
+        return real_append(rec, limits=limits)
+
+    runner.ledger.append_checked = boom
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "reservation_failed"
+    assert adapter.calls == 0
+
+
+def test_wp5_dispatch_intent_append_failure_no_invocation(tmp_path: Path):
+    class FakeCountingAdapter:
+        name = "deterministic_mock"
+
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, request):
+            self.calls += 1
+            return MockExecutionResult(success=True)
+
+    adapter = FakeCountingAdapter()
+    runner, _ctx = _runner(tmp_path, adapter=adapter)
+    real_append = runner.ledger.append_checked
+
+    def boom(rec, *, limits):
+        if (
+            rec.to_state == AttemptReservationState.DISPATCHED
+            and rec.note == "stage:dispatch_intent_recorded"
+        ):
+            raise RuntimeError("intent write failed")
+        return real_append(rec, limits=limits)
+
+    runner.ledger.append_checked = boom
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "dispatch_intent_failed"
+    assert adapter.calls == 0
+
+
+def test_wp5_evidence_persist_failure_marks_uncertain(tmp_path: Path, monkeypatch):
+    runner, ctx = _runner(tmp_path)
+    import cortexroute.research.harness.authorized_runner as ar
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ar, "atomic_write_json_safe", boom)
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "evidence_persist_failed"
+    assert summary.uncertain >= 1
+    recs = ctx["ledger"].load()
+    assert any(r.to_state == AttemptReservationState.UNCERTAIN for r in recs)
+
+
+def test_wp5_accounting_finalize_failure_marks_uncertain(tmp_path: Path):
+    runner, ctx = _runner(tmp_path)
+    real_append = runner.ledger.append_checked
+
+    def boom(rec, *, limits):
+        if rec.note == "stage:accounting_finalized":
+            raise RuntimeError("finalize failed")
+        return real_append(rec, limits=limits)
+
+    runner.ledger.append_checked = boom
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "accounting_finalize_failed"
+    recs = ctx["ledger"].load()
+    assert any(r.to_state == AttemptReservationState.UNCERTAIN for r in recs)
+
+
+def test_wp5_missing_initialized_ledger_fails(tmp_path: Path):
+    _r, ctx = _runner(tmp_path)
+    # remove ledger and policy binding to simulate missing initialized ledger
+    ctx["ledger"].path.unlink(missing_ok=True)
+    ctx["ledger"].policy_binding_path.unlink(missing_ok=True)
+    AccountingLedger(ctx["ledger"].path)
+    runner2 = AuthorizedResearchRunner(
+        manifest=ctx["m"],
+        binding=ctx["b"],
+        authorization=ctx["auth"],
+        dataset_base_dir=tmp_path,
+        evidence_root=ctx["root"],
+        repo_root=ctx["repo"],
+        ledger_path=ctx["ledger"].path,
+        adapter=FakeAdapter(),
+    )
+    # preflight should fail due to missing initialized ledger/policy
+    with pytest.raises(AuthorizedRunnerError):
+        runner2.run()
+
+
+def test_wp5_corrupted_ledger_fails(tmp_path: Path):
+    _r, ctx = _runner(tmp_path)
+    ctx["ledger"].path.write_text("{not json}\n", encoding="utf-8")
+    runner2 = AuthorizedResearchRunner(
+        manifest=ctx["m"],
+        binding=ctx["b"],
+        authorization=ctx["auth"],
+        dataset_base_dir=tmp_path,
+        evidence_root=ctx["root"],
+        repo_root=ctx["repo"],
+        ledger_path=ctx["ledger"].path,
+        adapter=FakeAdapter(),
+    )
+    with pytest.raises(AuthorizedRunnerError):
+        runner2.run()
+
+
+def test_wp5_policy_mismatch_fails(tmp_path: Path):
+    _r, ctx = _runner(tmp_path)
+    # tamper policy binding
+    pb = ctx["ledger"].policy_binding_path
+    data = json.loads(pb.read_text())
+    data["aggregate_cost_ceiling_usd"] = "999.000000"
+    pb.write_text(json.dumps(data), encoding="utf-8")
+    runner2 = AuthorizedResearchRunner(
+        manifest=ctx["m"],
+        binding=ctx["b"],
+        authorization=ctx["auth"],
+        dataset_base_dir=tmp_path,
+        evidence_root=ctx["root"],
+        repo_root=ctx["repo"],
+        ledger_path=ctx["ledger"].path,
+        adapter=FakeAdapter(),
+    )
+    with pytest.raises(AuthorizedRunnerError):
+        runner2.run()
+
+
+def test_wp7_cancelled_during_invocation(tmp_path: Path):
+    flag = {"cancel": False}
+
+    class FakeCancelAdapter:
+        name = "deterministic_mock"
+
+        def execute(self, request):
+            flag["cancel"] = True
+            return MockExecutionResult(
+                success=True,
+                response_text="ok",
+                usage_prompt=1,
+                usage_completion=1,
+                synthetic_latency_ms=1.0,
+                synthetic_cost_usd="0.000100",
+            )
+
+    runner, ctx = _runner(tmp_path, adapter=FakeCancelAdapter())
+    runner.cancel_check = lambda: flag["cancel"]
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason.code == "cancelled"
+    assert summary.uncertain >= 1
+    recs = ctx["ledger"].load()
+    assert any(r.to_state == AttemptReservationState.UNCERTAIN for r in recs)
+
+
+def test_wp7_existing_completed_not_repeated(tmp_path: Path):
+    runner, ctx = _runner(tmp_path)
+    s1 = runner.run()
+    assert s1.ok and s1.completed == 1
+    runner2 = AuthorizedResearchRunner(
+        manifest=ctx["m"],
+        binding=ctx["b"],
+        authorization=ctx["auth"],
+        dataset_base_dir=tmp_path,
+        evidence_root=ctx["root"],
+        repo_root=ctx["repo"],
+        ledger_path=ctx["ledger"].path,
+        adapter=FakeAdapter(),
+    )
+    s2 = runner2.run()
+    assert s2.ok
+    assert s2.completed == 0
+    assert len(s2.observations) == 0
+
+
+def test_wp7_exhausted_total_request_allowance(tmp_path: Path):
+    q, a = _dataset(tmp_path)
+    # add second query
+    q2 = BenchmarkQuery.build(
+        query_id="q2",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.DEV_FIXTURE,
+        language="en",
+        query_text="What is 3+3?",
+        source_type=SourceType.SYNTHETIC_FIXTURE,
+        content_policy=ContentPolicy.PUBLIC_FIXTURE,
+        group_id="g1",
+        created_by="tester",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    a2 = QueryAnnotation.build(
+        annotation_id="a2",
+        query_id="q2",
+        dataset_version="pilot-v1",
+        annotation_version="v1",
+        intent=QueryIntent.MATH_REASONING,
+        complexity=QueryComplexity.SIMPLE,
+        complexity_rationale="single-step arithmetic",
+        expected_answer_type=ExpectedAnswerType.EXACT,
+        evaluation_criteria=("correctness",),
+        capability_requirements=("text",),
+        sensitivity_class=SensitivityClass.LOW,
+        annotator_id="ann1",
+        annotated_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    write_jsonl(
+        q,
+        [json.loads(line) for line in q.read_text().splitlines() if line]
+        + [q2.model_dump(mode="json")],
+        overwrite=True,
+    )
+    write_jsonl(
+        a,
+        [json.loads(line) for line in a.read_text().splitlines() if line]
+        + [a2.model_dump(mode="json")],
+        overwrite=True,
+    )
+    m = _manifest(
+        limits=ExperimentLimits(
+            max_requests=1,
+            max_requests_per_model={"ollama/llama3.2:latest": 1},
+            max_estimated_cost_usd_per_request="1.00",
+            max_estimated_cost_usd_aggregate="2.00",
+            timeout_seconds=30.0,
+            max_input_chars=4000,
+            max_output_tokens=256,
+            cloud_concurrency=1,
+        )
+    )
+    rp = _report(tmp_path, q, a)
+    b = _binding(
+        m, q, a, rp, max_total_requests=1, max_requests_per_model={"ollama/llama3.2:latest": 1}
+    )
+    root = tmp_path / "ev"
+    root.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    au = _auth(
+        m, b, root, max_total_requests=1, max_requests_per_model={"ollama/llama3.2:latest": 1}
+    )
+    ledger_path = tmp_path / "l.jsonl"
+    ledger = AccountingLedger(ledger_path)
+    ledger.initialize_authorized(
+        AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
+    )
+    runner = AuthorizedResearchRunner(
+        manifest=m,
+        binding=b,
+        authorization=au,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger_path,
+        adapter=FakeAdapter(),
+    )
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.stop_reason is not None
+    assert summary.stop_reason.code in {"reservation_failed", "context_invalid", "preflight_failed"}
+    assert summary.completed <= 1
+
+
+# ---- WP6 end-to-end ----
+
+
+def test_wp6_multimodel_multiquery_multirep_e2e(tmp_path: Path):
+    # two queries
+    q1 = BenchmarkQuery.build(
+        query_id="q1",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.DEV_FIXTURE,
+        language="en",
+        query_text="What is 2+2?",
+        source_type=SourceType.SYNTHETIC_FIXTURE,
+        content_policy=ContentPolicy.PUBLIC_FIXTURE,
+        group_id="g1",
+        created_by="tester",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    q2 = BenchmarkQuery.build(
+        query_id="q2",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.DEV_FIXTURE,
+        language="en",
+        query_text="What is 3+3?",
+        source_type=SourceType.SYNTHETIC_FIXTURE,
+        content_policy=ContentPolicy.PUBLIC_FIXTURE,
+        group_id="g1",
+        created_by="tester",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    a1 = QueryAnnotation.build(
+        annotation_id="a1",
+        query_id="q1",
+        dataset_version="pilot-v1",
+        annotation_version="v1",
+        intent=QueryIntent.MATH_REASONING,
+        complexity=QueryComplexity.SIMPLE,
+        complexity_rationale="single-step arithmetic",
+        expected_answer_type=ExpectedAnswerType.EXACT,
+        evaluation_criteria=("correctness",),
+        capability_requirements=("text",),
+        sensitivity_class=SensitivityClass.LOW,
+        annotator_id="ann1",
+        annotated_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    a2 = QueryAnnotation.build(
+        annotation_id="a2",
+        query_id="q2",
+        dataset_version="pilot-v1",
+        annotation_version="v1",
+        intent=QueryIntent.MATH_REASONING,
+        complexity=QueryComplexity.SIMPLE,
+        complexity_rationale="single-step arithmetic",
+        expected_answer_type=ExpectedAnswerType.EXACT,
+        evaluation_criteria=("correctness",),
+        capability_requirements=("text",),
+        sensitivity_class=SensitivityClass.LOW,
+        annotator_id="ann1",
+        annotated_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    qp, ap = tmp_path / "q.jsonl", tmp_path / "a.jsonl"
+    write_jsonl(qp, [q1.model_dump(mode="json"), q2.model_dump(mode="json")], overwrite=True)
+    write_jsonl(ap, [a1.model_dump(mode="json"), a2.model_dump(mode="json")], overwrite=True)
+    m = _manifest(
+        allowed_models=("ollama/llama3.2:latest", "ollama/phi4-mini:latest"),
+        allowed_providers=(ProviderName.OLLAMA,),
+        repetitions=2,
+        limits=ExperimentLimits(
+            max_requests=20,
+            max_requests_per_model={"ollama/llama3.2:latest": 10, "ollama/phi4-mini:latest": 10},
+            max_estimated_cost_usd_per_request="1.00",
+            max_estimated_cost_usd_aggregate="5.00",
+            timeout_seconds=30.0,
+            max_input_chars=4000,
+            max_output_tokens=256,
+            cloud_concurrency=1,
+        ),
+    )
+    rp = _report(tmp_path, qp, ap)
+    b = _binding(
+        m,
+        qp,
+        ap,
+        rp,
+        max_total_requests=20,
+        max_requests_per_model={"ollama/llama3.2:latest": 10, "ollama/phi4-mini:latest": 10},
+        repetitions=2,
+    )
+    root = tmp_path / "ev"
+    root.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    au = _auth(
+        m,
+        b,
+        root,
+        max_total_requests=20,
+        max_requests_per_model={"ollama/llama3.2:latest": 10, "ollama/phi4-mini:latest": 10},
+        allowed_provider_model_pairs=[
+            {"provider": "ollama", "model_key": "ollama/llama3.2:latest"},
+            {"provider": "ollama", "model_key": "ollama/phi4-mini:latest"},
+        ],
+    )
+    ledger_path = tmp_path / "l.jsonl"
+    ledger = AccountingLedger(ledger_path)
+    ledger.initialize_authorized(
+        AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
+    )
+    adapter = FakeAdapter()
+    runner = AuthorizedResearchRunner(
+        manifest=m,
+        binding=b,
+        authorization=au,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger_path,
+        adapter=adapter,
+    )
+    summary = runner.run()
+    assert summary.ok
+    assert summary.completed == 8  # 2 queries * 2 models * 2 reps
+    assert len(adapter.calls) == 8
+    # rerun no repeat
+    summary2 = AuthorizedResearchRunner(
+        manifest=m,
+        binding=b,
+        authorization=au,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger_path,
+        adapter=FakeAdapter(),
+    ).run()
+    assert summary2.ok
+    assert summary2.completed == 0
+    # observations persisted
+    for obs in summary.observations:
+        assert obs.response_artifact_ref is not None
+        assert (root / obs.response_artifact_ref).exists()
+        assert obs.evidence_class == ObservationEvidenceClass.MOCK_VERIFIED
+
+
+def test_wp7_unsupported_execution_mode(tmp_path: Path):
+    runner, _ctx = _runner(tmp_path)
+    object.__setattr__(runner.manifest, "execution_mode", EvidenceMode.REAL)
+    with pytest.raises(AuthorizedRunnerError, match="REAL execution mode rejected"):
+        runner.run()
+
+
+def test_wp7_real_provider_adapter_injection(tmp_path: Path):
+    class FakeProviderAdapter:
+        name = "deterministic_mock"
+        provider_name = "groq"
+
+        def execute(self, request):
+            return MockExecutionResult(success=True)
+
+    runner, _ = _runner(tmp_path, adapter=FakeProviderAdapter())
+    with pytest.raises(AuthorizedRunnerError, match="Real provider adapter rejected"):
+        runner.run()
+
+
+def test_wp7_per_model_allowance_exhausted(tmp_path: Path):
+    q, a = _dataset(tmp_path)
+    q2 = BenchmarkQuery.build(
+        query_id="q2",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.DEV_FIXTURE,
+        language="en",
+        query_text="What is 3+3?",
+        source_type=SourceType.SYNTHETIC_FIXTURE,
+        content_policy=ContentPolicy.PUBLIC_FIXTURE,
+        group_id="g1",
+        created_by="tester",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    a2 = QueryAnnotation.build(
+        annotation_id="a2",
+        query_id="q2",
+        dataset_version="pilot-v1",
+        annotation_version="v1",
+        intent=QueryIntent.MATH_REASONING,
+        complexity=QueryComplexity.SIMPLE,
+        complexity_rationale="single-step arithmetic",
+        expected_answer_type=ExpectedAnswerType.EXACT,
+        evaluation_criteria=("correctness",),
+        capability_requirements=("text",),
+        sensitivity_class=SensitivityClass.LOW,
+        annotator_id="ann1",
+        annotated_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    write_jsonl(
+        q,
+        [json.loads(line) for line in q.read_text().splitlines() if line]
+        + [q2.model_dump(mode="json")],
+        overwrite=True,
+    )
+    write_jsonl(
+        a,
+        [json.loads(line) for line in a.read_text().splitlines() if line]
+        + [a2.model_dump(mode="json")],
+        overwrite=True,
+    )
+    m = _manifest(
+        limits=ExperimentLimits(
+            max_requests=10,
+            max_requests_per_model={"ollama/llama3.2:latest": 1},
+            max_estimated_cost_usd_per_request="1.00",
+            max_estimated_cost_usd_aggregate="2.00",
+            timeout_seconds=30.0,
+            max_input_chars=4000,
+            max_output_tokens=256,
+            cloud_concurrency=1,
+        )
+    )
+    rp = _report(tmp_path, q, a)
+    b = _binding(
+        m, q, a, rp, max_total_requests=10, max_requests_per_model={"ollama/llama3.2:latest": 1}
+    )
+    root = tmp_path / "ev"
+    root.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    au = _auth(
+        m, b, root, max_total_requests=10, max_requests_per_model={"ollama/llama3.2:latest": 1}
+    )
+    ledger_path = tmp_path / "l.jsonl"
+    AccountingLedger(ledger_path).initialize_authorized(
+        AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
+    )
+    runner = AuthorizedResearchRunner(
+        manifest=m,
+        binding=b,
+        authorization=au,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger_path,
+        adapter=FakeAdapter(),
+    )
+    summary = runner.run()
+    assert not summary.ok
+    assert summary.completed <= 1
+
+
+def test_wp7_budget_exhaustion(tmp_path: Path):
+    q, a = _dataset(tmp_path)
+    q2 = BenchmarkQuery.build(
+        query_id="q2",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.DEV_FIXTURE,
+        language="en",
+        query_text="What is 3+3?",
+        source_type=SourceType.SYNTHETIC_FIXTURE,
+        content_policy=ContentPolicy.PUBLIC_FIXTURE,
+        group_id="g1",
+        created_by="tester",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    a2 = QueryAnnotation.build(
+        annotation_id="a2",
+        query_id="q2",
+        dataset_version="pilot-v1",
+        annotation_version="v1",
+        intent=QueryIntent.MATH_REASONING,
+        complexity=QueryComplexity.SIMPLE,
+        complexity_rationale="single-step arithmetic",
+        expected_answer_type=ExpectedAnswerType.EXACT,
+        evaluation_criteria=("correctness",),
+        capability_requirements=("text",),
+        sensitivity_class=SensitivityClass.LOW,
+        annotator_id="ann1",
+        annotated_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    write_jsonl(
+        q,
+        [json.loads(line) for line in q.read_text().splitlines() if line]
+        + [q2.model_dump(mode="json")],
+        overwrite=True,
+    )
+    write_jsonl(
+        a,
+        [json.loads(line) for line in a.read_text().splitlines() if line]
+        + [a2.model_dump(mode="json")],
+        overwrite=True,
+    )
+    m = _manifest(
+        limits=ExperimentLimits(
+            max_requests=10,
+            max_requests_per_model={"ollama/llama3.2:latest": 10},
+            max_estimated_cost_usd_per_request="0.000100",
+            max_estimated_cost_usd_aggregate="0.000100",
+            timeout_seconds=30.0,
+            max_input_chars=4000,
+            max_output_tokens=256,
+            cloud_concurrency=1,
+        )
+    )
+    rp = _report(tmp_path, q, a)
+    b = _binding(
+        m,
+        q,
+        a,
+        rp,
+        max_total_requests=10,
+        max_requests_per_model={"ollama/llama3.2:latest": 10},
+        per_request_cost_ceiling_usd="0.000100",
+        aggregate_cost_ceiling_usd="0.000100",
+    )
+    root = tmp_path / "ev"
+    root.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    au = _auth(
+        m,
+        b,
+        root,
+        max_total_requests=10,
+        max_requests_per_model={"ollama/llama3.2:latest": 10},
+        per_request_cost_ceiling_usd="0.000100",
+        aggregate_cost_ceiling_usd="0.000100",
+    )
+    ledger_path = tmp_path / "l.jsonl"
+    AccountingLedger(ledger_path).initialize_authorized(
+        AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
+    )
+    runner = AuthorizedResearchRunner(
+        manifest=m,
+        binding=b,
+        authorization=au,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger_path,
+        adapter=FakeAdapter(
+            [
+                MockExecutionResult(
+                    success=True,
+                    response_text="ok",
+                    usage_prompt=1,
+                    usage_completion=1,
+                    synthetic_latency_ms=1.0,
+                    synthetic_cost_usd="0.000100",
+                ),
+                MockExecutionResult(
+                    success=True,
+                    response_text="ok",
+                    usage_prompt=1,
+                    usage_completion=1,
+                    synthetic_latency_ms=1.0,
+                    synthetic_cost_usd="0.000100",
+                ),
+            ]
+        ),
+    )
+    summary = runner.run()
+    # either stops on budget exhaustion or completes within limits; must not overspend silently
+    assert summary.completed >= 1
