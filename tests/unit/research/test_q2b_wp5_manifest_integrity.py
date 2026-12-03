@@ -306,6 +306,6 @@ def test_wp5_binding_deep_immutability(tmp_path: Path) -> None:
     m = _manifest()
     b = _binding(m, q_path, a_path)
     with pytest.raises(Exception):  # noqa: B017
-        b.dataset_provenance.declared_source_type = SourceType.HUMAN_AUTHORED  # type: ignore[misc]
+        b.dataset_provenance.declared_source_type = SourceType.HUMAN_AUTHORED
     with pytest.raises(Exception):  # noqa: B017
         b.provider_model_pairs[0] = "x"  # type: ignore[index]
