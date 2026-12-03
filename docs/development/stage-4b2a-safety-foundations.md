@@ -196,3 +196,58 @@ Focused Q1 validation added deterministic fault-injection and independent-proces
 - **WP6 ledger integrity/initialization:** corrupted JSON, seq gaps, duplicate seq, duplicate tx, and reservation_id reuse across observations fail closed. Empty-new vs missing-initialized ledger distinction is not enforced; no trusted external integrity anchor for suffix truncation detection. Real-execution blocker.
 
 Q1/Q2 residual disclosures remain in force: advisory lock pathname pre-open replacement split-brain possible; storage TOCTOU/fd-relative gaps; Groq cost bound unresolved/fail-closed; no execution runner/reconciliation runtime; no real provider execution enabled.
+
+## Q3 offline preflight integration and final safety closure (focused)
+
+### Strict empirical validation-report requirements
+- Authorized empirical preflight (`strict_report_binding=True`) requires a bound validation report with canonical, unambiguous `query_dataset_sha256` and `annotation_dataset_sha256` checksums matching bound inputs.
+- Conflicting/malformed/missing required input checksums fail closed. Report dataset_version must match manifest dataset version. Reports declaring pass with error issues or failed checks are rejected.
+- Legacy reports may remain readable in non-strict contexts but do not qualify for strict empirical preflight without required binding.
+
+### Durable accounting-policy binding
+- `AccountingPolicyBinding` persists authorized experiment/manifest/binding/authorization identity, provider/model pairs, request/warmup allowances, and cost ceilings next to the ledger (`*.policy.json`).
+- `bind_authorized`/`initialize_authorized` fail closed on mismatches. Restart cannot silently replace policy with more permissive limits.
+- Binding checksums provide integrity, not cryptographic operator authenticity. No real execution enabled.
+
+### Ledger initialization semantics
+- If policy binding exists, missing ledger file is fail closed (`Missing initialized ledger`). Empty initialized ledger is valid. Corrupted/invalid metadata fails closed.
+- Legacy ledgers without initialization metadata remain readable (no automatic migration/rewrite). Initialization metadata alone does not detect every valid suffix truncation/deletion of all related files; trusted integrity anchor and full reconciliation remain Stage 4B.2C.
+
+### Offline preflight contract
+- `run_offline_preflight(..., strict_empirical=False, ledger_path=None, expected_accounting_policy=None)` performs offline structural/policy checks only: no provider auth, no HTTP, no inference, no dispatch.
+- Q3 may establish offline structural/policy readiness but does not authorize actual provider dispatch.
+
+### Consolidated safety assurance matrix
+
+| Safety requirement | Mechanism | Evidence (Q3/previous) | Status | Remaining limitation | Future milestone | Blocks offline dev | Blocks real execution |
+|---|---|---|---|---|---|---:|---:|
+| Storage durability uncertainty | fsync + fail-closed uncertainty errors | Q1/Q2B tests | partial | fsync not full durability guarantee | 4B.2C | No | Yes |
+| Storage pathname TOCTOU | safe path checks, O_NOFOLLOW, fd checks | Q1 tests | partial | fd-relative gaps remain | 4B.2C | No | Yes |
+| Advisory lock pathname replacement | inode/dev/owner/perm checks | Q1 tests | partial | pre-open replacement split-brain possible | 4B.2C | No | Yes |
+| Lock ownership/permissions | owner/perm checks | Q1 tests | partial | cooperative same-user only | 4B.2C | No | Yes |
+| Authorization immutability | deep-freeze/HashedRecord | Q2 tests | partial | operational, not cryptographic | 4B.2C | No | Yes |
+| Authorization expiry/scope | validate_authorization_for_manifest | Q2/Q3 preflight tests | partial | runtime dispatch-time revalidation needed | 4B.2C | No | Yes |
+| Manifest/dataset binding | sha256/canonical checks | Q1/Q2/Q3 tests | partial | not all tamper cases covered | 4B.2C | No | Yes |
+| Validation-report input binding | strict canonical query/annotation checksums | Q3 WP1 tests | partial | missing checksums accepted in non-strict mode; report authenticity not proven | 4B.2C | No | Yes |
+| Accounting-policy persistence | durable policy binding file | Q3 WP2 tests | partial | not cryptographic; execution path must require binding | 4B.2B/4B.2C | No | Yes |
+| Ledger initialization | initialize/bind fail-closed on missing ledger | Q3 WP3 tests | partial | no trusted integrity anchor; suffix truncation possible | 4B.2C | No | Yes |
+| Concurrent budget enforcement | advisory lock + sequence/tx checks | Q2B/WP2 tests | partial | cooperative lock limits | 4B.2C | No | Yes |
+| Duplicate reservation protection | tx/observation/reservation checks | Q2/Q2B tests | partial | no exactly-once claim | 4B.2C | No | Yes |
+| Uncertain reservation accounting | UNCERTAIN state, no auto-release | Q2B tests | partial | reconciliation runtime missing | 4B.2C | No | Yes |
+| Ledger corruption handling | fail-closed load/parse | Q2B/WP3 tests | partial | no trusted anchor/suffix truncation detection | 4B.2C | No | Yes |
+| Trusted integrity anchor | not implemented | documented | missing | required for full tamper detection | 4B.2C | No | Yes |
+| Provider cost-bound policy | Groq UNKNOWN_OR_UNRESOLVED fail-closed | Q2/Q3 preflight tests | partial | Groq bound unresolved | 4B.2C | No | Yes |
+| Offline preflight integration | run_offline_preflight + CLI | Q3 WP4/WP6 tests | partial | not exhaustive; no dispatch auth | 4B.2B | No | Yes |
+| Network isolation | no network in preflight, socket-block tests | Q3/WP5 tests | partial | runtime dispatch controls future | 4B.2B | No | Yes |
+| Future dispatch-time revalidation | not implemented | N/A | missing | required before any real dispatch | 4B.2B/4B.2C | No | Yes |
+| Future reconciliation requirements | not implemented | N/A | missing | required for uncertain/cost outcomes | 4B.2C | No | Yes |
+
+### Remaining real-execution blockers
+- Groq cost bound unresolved/fail-closed; no real execution dispatch path.
+- No trusted external integrity anchor; suffix truncation not detectable.
+- Validation report authenticity not cryptographically proven; missing checksums accepted outside strict empirical mode.
+- Accounting-policy binding and ledger initialization must be enforced by real execution runtime; no runtime exists.
+- Durability uncertainty, lock/storage TOCTOU/replacement limitations remain.
+- Reconciliation/runtime dispatch-time revalidation not implemented.
+
+No production readiness, exactly-once execution, guaranteed provider billing limits, or complete security is claimed.
