@@ -171,7 +171,10 @@ def apply_reconciliation(
     if decision.accounting_policy_identity != expected_policy.checksum_sha256:
         raise ReconciliationError("Accounting policy identity mismatch")
 
-    with ledger._lock():
+    with ledger._lock() as lock_info:
+        from cortexroute.research.harness.locks import revalidate_lock_identity
+
+        revalidate_lock_identity(lock_info)
         policy = ledger.load_policy_binding()
         if policy is None:
             raise ReconciliationError("Missing accounting policy binding")

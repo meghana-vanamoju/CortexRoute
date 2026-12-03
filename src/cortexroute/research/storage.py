@@ -198,22 +198,44 @@ def _safe_tmp_path(target: Path) -> Path:
     return target.with_name(f".{target.name}.{os.getpid()}.{token}.tmp")
 
 
-def _open_parent_dir(path: Path) -> int:
-    parent = path.parent
+def _open_verified_dir_fd(path: Path, *, mode: int = 0o700) -> int:
+    _require_posix_hardened()
     flags = os.O_RDONLY
     if hasattr(os, "O_DIRECTORY"):
         flags |= os.O_DIRECTORY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
-    fd = os.open(parent, flags)
+    fd = os.open(path, flags)
     try:
         st = os.fstat(fd)
         if not stat.S_ISDIR(st.st_mode):
-            raise EvidenceStorageError(f"Parent is not a directory: {parent}")
+            raise EvidenceStorageError(f"Not a directory: {path}")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise EvidenceStorageError(f"Directory has unexpected owner: {path}")
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            try:
+                os.fchmod(fd, mode)
+                st = os.fstat(fd)
+            except OSError as exc:
+                raise EvidenceStorageError(f"Directory permissions unsafe: {path}") from exc
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            raise EvidenceStorageError(f"Directory permissions unsafe: {path}")
         return fd
     except Exception:
         os.close(fd)
         raise
+
+
+def _open_parent_dir(path: Path) -> int:
+    return _open_verified_dir_fd(path.parent)
+
+
+def _fsync_dir_fd(fd: int, path_hint: Path | None = None) -> None:
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        hint = f": {path_hint}" if path_hint else ""
+        raise EvidenceStorageError(f"Directory fsync failed{hint}") from exc
 
 
 def _verify_fd_path(fd: int, expected: Path) -> None:
@@ -259,54 +281,68 @@ def _write_fd_atomically(
         if not overwrite:
             raise EvidenceStorageError(f"Refusing to overwrite existing artifact: {path}")
 
-    tmp = _safe_tmp_path(path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(tmp, flags, file_mode)
+    dir_fd = _open_verified_dir_fd(path.parent)
+    tmp_name = _safe_tmp_path(path).name
+    target_name = path.name
+    fd = -1
     try:
-        _verify_fd_path(fd, tmp)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(tmp_name, flags, file_mode, dir_fd=dir_fd)
+        _verify_fd_path(fd, path.parent / tmp_name)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             fd = -1  # fd now owned by file object
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-            try:
-                st = os.fstat(f.fileno())
-            except OSError as exc:
-                raise EvidenceStorageError(f"Unable to stat temp file: {tmp}") from exc
+            st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode):
                 raise EvidenceStorageError("Temporary file is not a regular file")
+            if st.st_nlink > 1:
+                raise EvidenceStorageError("Temporary file is hard-linked")
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                raise EvidenceStorageError("Temporary file has unexpected owner")
             if stat.S_IMODE(st.st_mode) & 0o077:
                 os.fchmod(f.fileno(), file_mode)
+
         if overwrite:
-            os.replace(tmp, path)
-            published = path
+            os.replace(tmp_name, target_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         else:
-            # Atomic no-overwrite: link fails with EEXIST if target exists.
             try:
-                os.link(tmp, path)
+                os.link(tmp_name, target_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             except FileExistsError as exc:
                 raise EvidenceStorageError(
                     f"Refusing to overwrite existing artifact: {path}"
                 ) from exc
-            published = path
             try:
-                tmp.unlink()
+                os.unlink(tmp_name, dir_fd=dir_fd)
             except OSError:
                 pass
-        st = os.lstat(published)
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            raise EvidenceStorageError(f"Published artifact has unsafe type: {published}")
-        if hasattr(os, "getuid") and st.st_uid != os.getuid():
-            raise EvidenceStorageError(f"Published artifact has unexpected owner: {published}")
-        if stat.S_IMODE(st.st_mode) & 0o077:
-            raise EvidenceStorageError(f"Published artifact permissions are unsafe: {published}")
+
+        # Verify published file through dir_fd.
+        pflags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            pflags |= os.O_NOFOLLOW
+        pfd = os.open(target_name, pflags, dir_fd=dir_fd)
         try:
-            _fsync_dir(published.parent)
+            pst = os.fstat(pfd)
+            if not stat.S_ISREG(pst.st_mode):
+                raise EvidenceStorageError(f"Published artifact has unsafe type: {path}")
+            if pst.st_nlink > 1:
+                raise EvidenceStorageError(f"Published artifact is hard-linked: {path}")
+            if hasattr(os, "getuid") and pst.st_uid != os.getuid():
+                raise EvidenceStorageError(f"Published artifact has unexpected owner: {path}")
+            if stat.S_IMODE(pst.st_mode) & 0o077:
+                raise EvidenceStorageError(f"Published artifact permissions are unsafe: {path}")
+        finally:
+            os.close(pfd)
+
+        try:
+            _fsync_dir_fd(dir_fd, path.parent)
         except Exception as exc:
             raise EvidenceStorageError(
-                f"Artifact published but directory fsync failed; durability uncertain: {published}"
+                f"Artifact published but directory fsync failed; durability uncertain: {path}"
             ) from exc
     except Exception:
         if fd != -1:
@@ -315,10 +351,15 @@ def _write_fd_atomically(
             except OSError:
                 pass
         try:
-            tmp.unlink(missing_ok=True)
+            os.unlink(tmp_name, dir_fd=dir_fd)
         except OSError:
             pass
         raise
+    finally:
+        try:
+            os.close(dir_fd)
+        except OSError:
+            pass
 
 
 def atomic_write_json_safe(
@@ -372,17 +413,21 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
             raise EvidenceStorageError(f"Ledger target has unexpected owner: {path}")
         if st.st_nlink > 1:
             raise EvidenceStorageError(f"Refusing to append to hard-linked target: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags, file_mode)
+    dir_fd = _open_verified_dir_fd(path.parent)
+    fd = -1
     try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(path.name, flags, file_mode, dir_fd=dir_fd)
         _verify_fd_path(fd, path)
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise EvidenceStorageError(f"Ledger target is not a regular file: {path}")
         if st.st_nlink > 1:
             raise EvidenceStorageError(f"Refusing to append to hard-linked target: {path}")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise EvidenceStorageError(f"Ledger target has unexpected owner: {path}")
         line = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
         try:
             with os.fdopen(fd, "a", encoding="utf-8") as f:
@@ -395,7 +440,7 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
                 f"Append write/fsync failed; durability uncertain: {path}"
             ) from exc
         try:
-            _fsync_dir(path.parent)
+            _fsync_dir_fd(dir_fd, path.parent)
         except Exception as exc:
             raise EvidenceStorageError(
                 f"Append written but directory fsync failed; durability uncertain: {path}"
@@ -407,6 +452,11 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
             except OSError:
                 pass
         raise
+    finally:
+        try:
+            os.close(dir_fd)
+        except OSError:
+            pass
 
 
 @contextmanager

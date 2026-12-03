@@ -159,6 +159,15 @@ class AuthorizedResearchRunner:
     def _now(self) -> datetime:
         return _utc_now(self.clock)
 
+    @staticmethod
+    def _is_anchor_integrity_error(exc: Exception) -> bool:
+        msg = str(exc)
+        return (
+            "Anchor verification failed" in msg
+            or "Anchor advancement" in msg
+            or ("anchor" in msg.lower() and "integrity" in msg.lower())
+        )
+
     def _require_mock_only(self) -> None:
         if self.manifest.execution_mode is EvidenceMode.REAL:
             raise AuthorizedRunnerError("REAL execution mode rejected")
@@ -541,7 +550,17 @@ class AuthorizedResearchRunner:
                     )
                     self._append(rec, policy)
                     uncertain += 1
-                except Exception:  # noqa: BLE001
+                except Exception as append_exc:  # noqa: BLE001
+                    if self._is_anchor_integrity_error(append_exc):
+                        return RunnerSummary(
+                            False,
+                            RunnerStopReason("anchor_integrity_error", str(append_exc)),
+                            len(schedule),
+                            completed,
+                            failed,
+                            uncertain,
+                            tuple(observations),
+                        )
                     uncertain += 1
                 return RunnerSummary(
                     False,
@@ -616,7 +635,17 @@ class AuthorizedResearchRunner:
                     )
                     self._append(rec, policy)
                     uncertain += 1
-                except Exception:  # noqa: BLE001
+                except Exception as append_exc:  # noqa: BLE001
+                    if self._is_anchor_integrity_error(append_exc):
+                        return RunnerSummary(
+                            False,
+                            RunnerStopReason("anchor_integrity_error", str(append_exc)),
+                            len(schedule),
+                            completed,
+                            failed,
+                            uncertain,
+                            tuple(observations),
+                        )
                     uncertain += 1
                 return RunnerSummary(
                     False,
@@ -665,8 +694,17 @@ class AuthorizedResearchRunner:
                         note=f"stage:accounting_finalize_failed:{type(exc).__name__}",
                     )
                     self._append(rec, policy)
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as append_exc:  # noqa: BLE001
+                    if self._is_anchor_integrity_error(append_exc):
+                        return RunnerSummary(
+                            False,
+                            RunnerStopReason("anchor_integrity_error", str(append_exc)),
+                            len(schedule),
+                            completed,
+                            failed,
+                            uncertain,
+                            tuple(observations),
+                        )
                 uncertain += 1
                 return RunnerSummary(
                     False,

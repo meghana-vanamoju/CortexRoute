@@ -395,7 +395,10 @@ class AccountingLedger:
         return binding
 
     def bind_authorized(self, binding: AccountingPolicyBinding) -> AccountingPolicyBinding:
-        with self._lock():
+        with self._lock() as lock_info:
+            from cortexroute.research.harness.locks import revalidate_lock_identity
+
+            revalidate_lock_identity(lock_info)
             existing = self.load_policy_binding()
             if existing is not None:
                 if existing.model_dump(mode="json") != binding.model_dump(mode="json"):
@@ -421,7 +424,10 @@ class AccountingLedger:
     def require_authorized_binding(
         self, expected: AccountingPolicyBinding
     ) -> AccountingPolicyBinding:
-        with self._lock():
+        with self._lock() as lock_info:
+            from cortexroute.research.harness.locks import revalidate_lock_identity
+
+            revalidate_lock_identity(lock_info)
             existing = self.load_policy_binding()
             if existing is None:
                 raise AccountingError(
@@ -525,7 +531,10 @@ class AccountingLedger:
         """
         if operator_confirmation != confirmation_token:
             raise AccountingError("Explicit integrity initialization confirmation required")
-        with self._lock():
+        with self._lock() as lock_info:
+            from cortexroute.research.harness.locks import revalidate_lock_identity
+
+            revalidate_lock_identity(lock_info)
             existing_policy = self.load_policy_binding()
             if existing_policy is None:
                 raise AccountingError("Accounting policy binding must be initialized first")
@@ -590,7 +599,10 @@ class AccountingLedger:
         return self.policy_binding_path.exists()
 
     def initialize_authorized(self, binding: AccountingPolicyBinding) -> AccountingPolicyBinding:
-        with self._lock():
+        with self._lock() as lock_info:
+            from cortexroute.research.harness.locks import revalidate_lock_identity
+
+            revalidate_lock_identity(lock_info)
             existing = self.load_policy_binding()
             if existing is not None:
                 if existing.model_dump(mode="json") != binding.model_dump(mode="json"):
@@ -808,7 +820,10 @@ class AccountingLedger:
     def append_checked(
         self, record: AccountingRecord, *, limits: AccountingLimits | None = None
     ) -> None:
-        with self._lock():
+        with self._lock() as lock_info:
+            from cortexroute.research.harness.locks import revalidate_lock_identity
+
+            revalidate_lock_identity(lock_info)
             if not self._policy_binding_loaded:
                 self.load_policy_binding()
             if (

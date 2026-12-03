@@ -72,6 +72,49 @@ def _read_metadata(fd: int) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
+def revalidate_lock_identity(lock_info: dict[str, Any] | None) -> None:
+    if not isinstance(lock_info, dict):
+        raise ResearchLockError("Lock identity information missing")
+    fd = lock_info.get("_lock_fd")
+    path_str = lock_info.get("_lock_path")
+    dev = lock_info.get("_lock_dev")
+    ino = lock_info.get("_lock_ino")
+    parent_dev = lock_info.get("_lock_parent_dev")
+    parent_ino = lock_info.get("_lock_parent_ino")
+    if not isinstance(fd, int) or not isinstance(path_str, str):
+        raise ResearchLockError("Lock identity information incomplete")
+    try:
+        cur = os.fstat(fd)
+    except OSError as exc:
+        raise ResearchLockError("Unable to revalidate lock fd") from exc
+    if cur.st_dev != dev or cur.st_ino != ino:
+        raise ResearchLockError("Lock file identity changed before mutation")
+    p = Path(path_str)
+    try:
+        pst = os.lstat(p)
+    except OSError as exc:
+        raise ResearchLockError("Lock path missing during revalidation") from exc
+    import stat as stat_mod
+
+    if stat_mod.S_ISLNK(pst.st_mode) or not stat_mod.S_ISREG(pst.st_mode):
+        raise ResearchLockError("Lock path is not a regular file during revalidation")
+    if pst.st_dev != dev or pst.st_ino != ino or pst.st_nlink > 1:
+        raise ResearchLockError("Lock path identity changed before mutation")
+    if isinstance(parent_dev, int) and isinstance(parent_ino, int):
+        try:
+            parent_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            parent_flags |= getattr(os, "O_NOFOLLOW", 0)
+            parent_fd = os.open(p.parent, parent_flags)
+        except OSError as exc:
+            raise ResearchLockError("Lock parent directory missing during revalidation") from exc
+        try:
+            pst_parent = os.fstat(parent_fd)
+        finally:
+            os.close(parent_fd)
+        if pst_parent.st_dev != parent_dev or pst_parent.st_ino != parent_ino:
+            raise ResearchLockError("Lock parent directory identity changed before mutation")
+
+
 @contextmanager
 def advisory_lock(
     path: Path,
@@ -131,6 +174,8 @@ def advisory_lock(
                 raise ResearchLockError(f"Lock path is not a regular file: {path}")
             if hasattr(os, "getuid") and st.st_uid != os.getuid():
                 raise ResearchLockError(f"Lock file has unexpected owner: {path}")
+            if st.st_nlink > 1:
+                raise ResearchLockError(f"Lock file is hard-linked: {path}")
             if stat_mod.S_IMODE(st.st_mode) & 0o077:
                 try:
                     os.fchmod(fd, 0o600)
@@ -161,29 +206,13 @@ def advisory_lock(
             try:
                 pst = os.lstat(path)
             except OSError as exc:
-                if time.monotonic() - start >= timeout_seconds:
-                    raise ResearchLockError(
-                        f"Lock path changed during acquisition: {path}"
-                    ) from exc
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                acquired = False
-                time.sleep(min(poll_interval_seconds, 0.25))
-                continue
+                raise ResearchLockError(f"Lock path changed during acquisition: {path}") from exc
             if stat_mod.S_ISLNK(pst.st_mode) or not stat_mod.S_ISREG(pst.st_mode):
                 raise ResearchLockError(f"Lock path is not a regular file: {path}")
             if pst.st_ino != st_after.st_ino or pst.st_dev != st_after.st_dev:
-                if time.monotonic() - start >= timeout_seconds:
-                    raise ResearchLockError(f"Lock path changed during acquisition: {path}")
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                acquired = False
-                time.sleep(min(poll_interval_seconds, 0.25))
-                continue
+                raise ResearchLockError(f"Lock path changed during acquisition: {path}")
+            if pst.st_nlink > 1:
+                raise ResearchLockError(f"Lock file is hard-linked: {path}")
             break
 
         metadata = LockOwnerMetadata(
@@ -202,7 +231,23 @@ def advisory_lock(
         except OSError:
             # Metadata is informational; lock is still held by kernel.
             pass
-        yield _read_metadata(fd)
+        info = _read_metadata(fd) or {}
+        info["_lock_fd"] = fd
+        info["_lock_path"] = str(path)
+        info["_lock_dev"] = st_after.st_dev
+        info["_lock_ino"] = st_after.st_ino
+        try:
+            pflags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            pfd = os.open(path.parent, pflags)
+            try:
+                pst_parent = os.fstat(pfd)
+                info["_lock_parent_dev"] = pst_parent.st_dev
+                info["_lock_parent_ino"] = pst_parent.st_ino
+            finally:
+                os.close(pfd)
+        except OSError:
+            pass
+        yield info
     finally:
         if acquired and st_after is not None:
             try:

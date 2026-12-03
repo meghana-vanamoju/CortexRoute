@@ -50,26 +50,25 @@ Not reliably detectable: deletion/rollback of all relevant files and anchors tog
 
 All inconsistent/unverifiable states: fail closed, no mutation, no auto-repair, no auto-redispatch, no uncertain budget release.
 
-## Durable ledger/anchor publication sequence
+## Durable ledger/anchor publication sequence (4B.2C.2A update)
 
 For each authoritative accounting mutation under ledger lock:
-1. Validate policy/binding and anchor state.
-2. Validate intended record/transition.
-3. Verify anchor against current ledger head.
-4. Append ledger record with fsync (`append_jsonl_safe`).
-5. Compute new ledger head and advance anchor (atomic write+fsync+dir fsync).
-6. Verify ledger and anchor agreement.
-7. Only then permit next eligible operation.
+1. Acquire lock and revalidate lock identity.
+2. Validate policy/binding and anchor state.
+3. Validate intended record/transition.
+4. Verify anchor against current ledger head.
+5. Append ledger record with fsync (`append_jsonl_safe`).
+6. Compute new ledger head and advance anchor (atomic write+fsync+dir fsync).
+7. Verify ledger and anchor agreement.
+8. Only then permit next eligible operation.
 
-If append succeeds and anchor advancement fails/uncertain: raise blocking error; ledger-ahead-of-anchor state is preserved for recovery; no additional uncertainty records appended through inconsistent anchored ledger.
+If append succeeds and anchor advancement fails/uncertain: raise blocking `AccountingError`; ledger-ahead-of-anchor state is preserved for recovery. Runner catch paths do not append additional uncertainty records through inconsistent anchored ledger; they return blocking `anchor_integrity_error`. No atomicity claimed across independent files.
 
-No atomicity claimed across independent files.
+## Storage and locking (4B.2C.2A update)
 
-## Storage and locking
-
-- Existing `storage.py` keeps POSIX safeguards (O_NOFOLLOW, O_DIRECTORY, owner/perm checks, fd verification, atomic write, append+fsync, dir fsync). WP3 dir-fd-relative hardening and full TOCTOU mitigation are partially addressed by existing primitives; additional dir_fd-relative refactor is a remaining hardening item.
-- `locks.py` remains advisory flock with owner/perm/inode checks. WP4 stable-dir identity hardening and lock-order enforcement are partially documented/enforced; deeper pathname-replacement hardening remains.
-- Lock order: local inference lock -> experiment lock -> ledger/accounting lock. Non-reentrant flock fd behavior requires care; reconciliation uses ledger lock and calls internal locked append helper.
+- `storage.py` now uses dir-fd-relative operations for critical atomic write and append paths: verified dir fd (`O_RDONLY|O_DIRECTORY|O_NOFOLLOW`), `os.open(..., dir_fd=...)`, `os.replace`/`os.link` with `src_dir_fd/dst_dir_fd`, `os.fsync(dir_fd)`, published-file verification through dir fd, hard-link/owner/perm checks. This improves WP3 but does not claim complete TOCTOU elimination or full component-by-component dir traversal for every mkdir path.
+- `locks.py` hardened with nlink rejection, fail-closed on unexpected pathname/inode replacement during acquisition, lock identity revalidation helper (`revalidate_lock_identity`), and parent-directory identity capture/check. Accounting/reconciliation revalidate lock identity before critical mutations. Full stable-dir-fd lock-file opening and exhaustive replacement matrix remain incomplete.
+- Lock order preserved: local inference lock -> experiment lock -> ledger/accounting lock. No automatic lock-file deletion.
 
 ## Reconciliation behavior
 
