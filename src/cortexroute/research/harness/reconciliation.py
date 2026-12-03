@@ -41,7 +41,7 @@ class ReconciliationDecision(HashedRecord):
     target_state: AttemptReservationState
     accounting_policy_identity: str
     ledger_path_ref: str
-    ledger_checksum: str | None = None
+    ledger_checksum: str
     evidence_checksums: dict[str, str] = Field(default_factory=dict)
     reconciliation_reason: str
     supporting_evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -61,6 +61,23 @@ class ReconciliationDecision(HashedRecord):
         expected = record_checksum(self.model_dump(mode="json"))
         if self.checksum_sha256 != expected:
             raise ReconciliationError("Reconciliation decision checksum mismatch")
+        # basic mandatory binding shape checks
+        for name, value in {
+            "decision_id": self.decision_id,
+            "experiment_id": self.experiment_id,
+            "reservation_id": self.reservation_id,
+            "observation_key": self.observation_key,
+            "accounting_policy_identity": self.accounting_policy_identity,
+            "ledger_path_ref": self.ledger_path_ref,
+            "ledger_checksum": self.ledger_checksum,
+            "reconciliation_reason": self.reconciliation_reason,
+            "operator_id": self.operator_id,
+            "operator_confirmation": self.operator_confirmation,
+        }.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ReconciliationError(f"Missing mandatory binding: {name}")
+        if self.operator_confirmation != OPERATOR_RECONCILE_CONFIRMATION:
+            raise ReconciliationError("Decision missing explicit operator confirmation")
 
 
 OPERATOR_RECONCILE_CONFIRMATION = "I_CONFIRM_RECONCILIATION"
@@ -94,6 +111,44 @@ def _ledger_checksum(records: list[AccountingRecord]) -> str:
 from cortexroute.research.ids import sha256_hex  # noqa: E402
 
 
+def _verify_evidence_ref(
+    *,
+    evidence_root: Path,
+    ref: str,
+    expected_checksum: str,
+    decision: ReconciliationDecision,
+) -> None:
+    from cortexroute.research.storage import ensure_safe_child_path
+
+    try:
+        p = ensure_safe_child_path(evidence_root, ref)
+    except Exception as exc:
+        raise ReconciliationError(f"Unsafe evidence ref: {ref}") from exc
+    if not p.exists():
+        raise ReconciliationError(f"Missing required evidence: {ref}")
+    data = p.read_bytes()
+    import hashlib
+
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected_checksum:
+        raise ReconciliationError(f"Evidence checksum mismatch: {ref}")
+    # best-effort payload identity checks
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except Exception as exc:
+        raise ReconciliationError(f"Corrupted evidence: {ref}") from exc
+    if not isinstance(payload, dict):
+        raise ReconciliationError(f"Corrupted evidence: {ref}")
+    exp = payload.get("experiment_id")
+    if exp is not None and exp != decision.experiment_id:
+        raise ReconciliationError(f"Evidence experiment mismatch: {ref}")
+    # observation_id may not equal observation_key; reject obvious mismatch when key embedded
+    if "observation_key" in payload and payload.get("observation_key") != decision.observation_key:
+        raise ReconciliationError(f"Evidence observation mismatch: {ref}")
+    if "reservation_id" in payload and payload.get("reservation_id") != decision.reservation_id:
+        raise ReconciliationError(f"Evidence reservation mismatch: {ref}")
+
+
 def apply_reconciliation(
     *,
     ledger: AccountingLedger,
@@ -123,6 +178,12 @@ def apply_reconciliation(
         current = latest.get(decision.observation_key)
         if current is None:
             raise ReconciliationError("Observation not found in ledger")
+        obs_records = [r for r in records if r.observation_key == decision.observation_key]
+        last = obs_records[-1]
+        if last.reservation_id != decision.reservation_id:
+            raise ReconciliationError("Reservation identity mismatch")
+        if last.experiment_id != decision.experiment_id:
+            raise ReconciliationError("Experiment identity mismatch")
         if current != decision.expected_current_state:
             raise ReconciliationError("Stale reconciliation decision: current state changed")
         if current in {
@@ -131,27 +192,25 @@ def apply_reconciliation(
             AttemptReservationState.RECONCILED,
         }:
             raise ReconciliationError("Terminal observations cannot be reopened")
-        # evidence checks
+
+        actual_ledger_checksum = _ledger_checksum(records)
+        if actual_ledger_checksum != decision.ledger_checksum:
+            raise ReconciliationError("Ledger checksum mismatch: stale decision")
+
+        # evidence checks - mandatory for all supporting refs
+        for ref in decision.supporting_evidence_refs:
+            if ref not in decision.evidence_checksums:
+                raise ReconciliationError(f"Missing required evidence checksum: {ref}")
+        if decision.supporting_evidence_refs and evidence_root is None:
+            raise ReconciliationError("Evidence root required for evidence-backed reconciliation")
         if evidence_root is not None:
             for ref, expected_checksum in (decision.evidence_checksums or {}).items():
-                from cortexroute.research.storage import ensure_safe_child_path
-
-                try:
-                    p = ensure_safe_child_path(evidence_root, ref)
-                except Exception as exc:
-                    raise ReconciliationError(f"Unsafe evidence ref: {ref}") from exc
-                if not p.exists():
-                    raise ReconciliationError(f"Missing required evidence: {ref}")
-                data = p.read_bytes()
-                import hashlib
-
-                actual = hashlib.sha256(data).hexdigest()
-                if actual != expected_checksum:
-                    raise ReconciliationError(f"Evidence checksum mismatch: {ref}")
-        if decision.ledger_checksum is not None:
-            actual_ledger_checksum = _ledger_checksum(records)
-            if actual_ledger_checksum != decision.ledger_checksum:
-                raise ReconciliationError("Ledger checksum mismatch: stale decision")
+                _verify_evidence_ref(
+                    evidence_root=evidence_root,
+                    ref=ref,
+                    expected_checksum=expected_checksum,
+                    decision=decision,
+                )
 
         # duplicate reconciliation transaction
         if any(r.transaction_id == f"recon-{decision.decision_id}" for r in records):
@@ -166,14 +225,9 @@ def apply_reconciliation(
                 raise ReconciliationError(
                     "Supporting evidence required for reconciliation to terminal state"
                 )
-            if evidence_root is None:
-                raise ReconciliationError(
-                    "Evidence root required for evidence-backed reconciliation"
-                )
+
         # build record
         seq = (records[-1].seq + 1) if records else 1
-        obs_records = [r for r in records if r.observation_key == decision.observation_key]
-        last = obs_records[-1]
         rec = AccountingRecord.build(
             seq=seq,
             transaction_id=f"recon-{decision.decision_id}",

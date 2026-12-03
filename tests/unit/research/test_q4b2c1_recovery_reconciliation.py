@@ -236,6 +236,18 @@ def _auth(m, b, root, **kw):
     return ResearchExecutionAuthorization.build(**base)
 
 
+def _ledger_checksum(ledger):
+    from cortexroute.research.ids import sha256_hex
+
+    return sha256_hex([r.model_dump(mode="json") for r in ledger.load()])
+
+
+def _file_checksum(path):
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def _ctx(tmp_path: Path):
     q, a = _dataset(tmp_path)
     m = _manifest()
@@ -632,6 +644,7 @@ def test_wp3_valid_reconciliation(tmp_path: Path):
         target_state=AttemptReservationState.FAILED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
         evidence_checksums={},
         reconciliation_reason="operator determined failure",
         supporting_evidence_refs=(),
@@ -682,6 +695,7 @@ def test_wp3_duplicate_reconciliation_rejected(tmp_path: Path):
         target_state=AttemptReservationState.FAILED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
         evidence_checksums={},
         reconciliation_reason="operator determined failure",
         supporting_evidence_refs=(),
@@ -740,6 +754,7 @@ def test_wp3_stale_decision_rejected(tmp_path: Path):
         target_state=AttemptReservationState.FAILED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
         evidence_checksums={},
         reconciliation_reason="operator determined failure",
         supporting_evidence_refs=(),
@@ -764,6 +779,7 @@ def test_wp3_stale_decision_rejected(tmp_path: Path):
         target_state=AttemptReservationState.FAILED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
         evidence_checksums={},
         reconciliation_reason="stale",
         supporting_evidence_refs=(),
@@ -788,6 +804,9 @@ def test_wp3_unsupported_transition_rejected(tmp_path: Path):
     c = _ctx(tmp_path)
     _append_reserved(c)
     # RESERVED -> COMPLETED is not legal directly? LEGAL_TRANSITIONS[RESERVED] = {DISPATCHED, FAILED, UNCERTAIN}  # noqa: E501
+    ev_dir = c["root"] / "exp-c1"
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    (ev_dir / "obs.json").write_bytes(b"{}")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -797,16 +816,14 @@ def test_wp3_unsupported_transition_rejected(tmp_path: Path):
         target_state=AttemptReservationState.COMPLETED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
-        evidence_checksums={},
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={"exp-c1/obs.json": _file_checksum(c["root"] / "exp-c1/obs.json")},
         reconciliation_reason="bad",
         supporting_evidence_refs=("exp-c1/obs.json",),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
     )
-    ev_dir = c["root"] / "exp-c1"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    (ev_dir / "obs.json").write_bytes(b"{}")
     with pytest.raises((ReconciliationError, Exception)):
         apply_reconciliation(
             ledger=c["ledger"],
@@ -848,6 +865,7 @@ def test_wp3_missing_operator_confirmation_rejected(tmp_path: Path):
         target_state=AttemptReservationState.FAILED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
         evidence_checksums={},
         reconciliation_reason="operator determined failure",
         supporting_evidence_refs=(),
@@ -1086,6 +1104,7 @@ def test_wp4_unknown_cost_remains_unknown(tmp_path: Path):
         target_state=AttemptReservationState.FAILED,
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
         evidence_checksums={},
         reconciliation_reason="failed",
         supporting_evidence_refs=(),
@@ -1132,3 +1151,366 @@ def test_wp7_cli_inspect(tmp_path: Path):
     assert r.returncode == 0, r.stdout + r.stderr
     payload = json.loads(r.stdout)
     assert payload["ok"] is True
+
+
+def test_wp1_ledger_changed_between_validation_and_apply(tmp_path: Path):
+    c = _ctx(tmp_path)
+    _append_reserved(c)
+    rec_u = AccountingRecord.build(
+        seq=2,
+        transaction_id="tx-u1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.RESERVED,
+        to_state=AttemptReservationState.UNCERTAIN,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="uncertain",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    decision = ReconciliationDecision.build(
+        decision_id="d1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="operator determined failure",
+        supporting_evidence_refs=(),
+        operator_id="op1",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    # mutate ledger after decision creation
+    rec_u2 = AccountingRecord.build(
+        seq=3,
+        transaction_id="tx-u2",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.UNCERTAIN,
+        to_state=AttemptReservationState.FAILED,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="changed",
+        created_at_utc=datetime(2026, 1, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u2, limits=c["policy"].to_limits())
+    with pytest.raises(
+        ReconciliationError,
+        match=r"Ledger checksum mismatch|Stale reconciliation decision|Terminal observations cannot be reopened",  # noqa: E501
+    ):
+        apply_reconciliation(
+            ledger=c["ledger"],
+            decision=decision,
+            expected_policy=c["policy"],
+            evidence_root=c["root"],
+            operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        )
+
+
+def test_wp5_reconciliation_does_not_erase_reserved_amount(tmp_path: Path):
+    c = _ctx(tmp_path)
+    _append_reserved(c)
+    rec_u = AccountingRecord.build(
+        seq=2,
+        transaction_id="tx-u1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.RESERVED,
+        to_state=AttemptReservationState.UNCERTAIN,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="uncertain",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    before = c["ledger"].summary()
+    decision = ReconciliationDecision.build(
+        decision_id="d1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="operator determined failure",
+        supporting_evidence_refs=(),
+        operator_id="op1",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    apply_reconciliation(
+        ledger=c["ledger"],
+        decision=decision,
+        expected_policy=c["policy"],
+        evidence_root=c["root"],
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+    )
+    after = c["ledger"].summary()
+    assert after.total_reserved_usd == before.total_reserved_usd
+    assert after.total_requests == before.total_requests
+
+
+def _reconcile_worker(ledger_path, policy_json, decision_json, evidence_root, start_evt, result_q):
+    import json
+    from pathlib import Path
+
+    from cortexroute.research.harness.accounting import AccountingLedger, AccountingPolicyBinding
+    from cortexroute.research.harness.reconciliation import (
+        OPERATOR_RECONCILE_CONFIRMATION,
+        ReconciliationDecision,
+        apply_reconciliation,
+    )
+
+    start_evt.wait(timeout=10)
+    try:
+        ledger = AccountingLedger(Path(ledger_path))
+        policy = AccountingPolicyBinding.model_validate(json.loads(policy_json))
+        decision = ReconciliationDecision.model_validate(json.loads(decision_json))
+        rec = apply_reconciliation(
+            ledger=ledger,
+            decision=decision,
+            expected_policy=policy,
+            evidence_root=Path(evidence_root) if evidence_root else None,
+            operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        )
+        result_q.put(("ok", rec.seq))
+    except Exception as exc:  # noqa: BLE001
+        result_q.put(("err", type(exc).__name__, str(exc)))
+
+
+def test_wp4_concurrent_same_decision_one_commit(tmp_path: Path):
+    import multiprocessing as mp
+
+    ctx = mp.get_context("spawn")
+    c = _ctx(tmp_path)
+    _append_reserved(c)
+    rec_u = AccountingRecord.build(
+        seq=2,
+        transaction_id="tx-u1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.RESERVED,
+        to_state=AttemptReservationState.UNCERTAIN,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="uncertain",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    decision = ReconciliationDecision.build(
+        decision_id="d1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="operator determined failure",
+        supporting_evidence_refs=(),
+        operator_id="op1",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    policy_json = json.dumps(c["policy"].model_dump(mode="json"))
+    decision_json = json.dumps(decision.model_dump(mode="json"))
+    start_evt = ctx.Event()
+    q = ctx.Queue()
+    p1 = ctx.Process(
+        target=_reconcile_worker,
+        args=(str(c["ledger_path"]), policy_json, decision_json, str(c["root"]), start_evt, q),
+    )
+    p2 = ctx.Process(
+        target=_reconcile_worker,
+        args=(str(c["ledger_path"]), policy_json, decision_json, str(c["root"]), start_evt, q),
+    )
+    p1.start()
+    p2.start()
+    start_evt.set()
+    p1.join(30)
+    p2.join(30)
+    results = [q.get(timeout=10) for _ in range(2)]
+    oks = [r for r in results if r[0] == "ok"]
+    errs = [r for r in results if r[0] == "err"]
+    assert len(oks) == 1
+    assert len(errs) == 1
+    recs = c["ledger"].load()
+    assert sum(1 for r in recs if r.transaction_id == "recon-d1") == 1
+
+
+def test_wp6_cli_apply_requires_confirmation(tmp_path: Path):
+    c = _ctx(tmp_path)
+    _append_reserved(c)
+    rec_u = AccountingRecord.build(
+        seq=2,
+        transaction_id="tx-u1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.RESERVED,
+        to_state=AttemptReservationState.UNCERTAIN,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="uncertain",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    decision = ReconciliationDecision.build(
+        decision_id="d1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="operator determined failure",
+        supporting_evidence_refs=(),
+        operator_id="op1",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    dpath = tmp_path / "decision.json"
+    dpath.write_text(json.dumps(decision.model_dump(mode="json")), encoding="utf-8")
+    import subprocess
+    import sys
+
+    cmd = [
+        sys.executable,
+        "scripts/research_recovery.py",
+        "apply",
+        "--ledger",
+        str(c["ledger_path"]),
+        "--policy",
+        str(c["ledger"].policy_binding_path),
+        "--decision",
+        str(dpath),
+        "--evidence-root",
+        str(c["root"]),
+    ]
+    r = subprocess.run(cmd, cwd=str(Path.cwd()), capture_output=True, text=True)
+    assert r.returncode != 0
+    assert "confirm" in (r.stdout + r.stderr).lower()
+
+
+def test_wp6_cli_validate_and_apply_success(tmp_path: Path):
+    c = _ctx(tmp_path)
+    _append_reserved(c)
+    rec_u = AccountingRecord.build(
+        seq=2,
+        transaction_id="tx-u1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.RESERVED,
+        to_state=AttemptReservationState.UNCERTAIN,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="uncertain",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    decision = ReconciliationDecision.build(
+        decision_id="d1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="operator determined failure",
+        supporting_evidence_refs=(),
+        operator_id="op1",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    dpath = tmp_path / "decision.json"
+    dpath.write_text(json.dumps(decision.model_dump(mode="json")), encoding="utf-8")
+    import subprocess
+    import sys
+
+    v = subprocess.run(
+        [
+            sys.executable,
+            "scripts/research_recovery.py",
+            "validate-decision",
+            "--decision",
+            str(dpath),
+        ],
+        cwd=str(Path.cwd()),
+        capture_output=True,
+        text=True,
+    )
+    assert v.returncode == 0, v.stdout + v.stderr
+    a = subprocess.run(
+        [
+            sys.executable,
+            "scripts/research_recovery.py",
+            "apply",
+            "--ledger",
+            str(c["ledger_path"]),
+            "--policy",
+            str(c["ledger"].policy_binding_path),
+            "--decision",
+            str(dpath),
+            "--evidence-root",
+            str(c["root"]),
+            "--confirm",
+        ],
+        cwd=str(Path.cwd()),
+        capture_output=True,
+        text=True,
+    )
+    assert a.returncode == 0, a.stdout + a.stderr
+    recs = c["ledger"].load()
+    assert recs[-1].to_state == AttemptReservationState.FAILED

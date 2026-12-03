@@ -22,9 +22,9 @@ Recovery checks referenced evidence presence, readability, JSON integrity, check
 
 ## Reconciliation lifecycle
 
-- Decision binds experiment, reservation, observation, expected current state, target state, accounting policy identity, ledger/evidence checksums, reason, supporting evidence refs, operator id, UTC timestamp, checksum.
-- Apply requires explicit operator confirmation and revalidates under ledger lock: policy match, expected state, ledger checksum, evidence checksums, duplicate tx, legal transition.
-- Terminal observations cannot be reopened. Stale decisions rejected. No automatic redispatch or uncertain budget release.
+- Decision binds experiment, reservation, observation, expected current state, target state, accounting policy identity, mandatory ledger checksum, evidence checksums, reason, supporting evidence refs, operator id, UTC timestamp, and decision checksum. Checksums provide integrity, not cryptographic authentication.
+- Apply requires explicit operator confirmation and revalidates under ledger lock: policy match, experiment/reservation identity, expected state, mandatory ledger checksum, supporting-evidence checksums, evidence payload identity checks (best-effort), duplicate tx, legal transition.
+- Terminal observations cannot be reopened. Stale decisions rejected. No automatic redispatch or uncertain budget release. Missing/insufficient evidence keeps attempts unresolved/blocked.
 
 ## Budget preservation
 
