@@ -52,3 +52,7 @@ Python dependency injection/name checks are not security sandboxes. Recovery is 
 - Real dispatch-time authorization enforcement.
 
 These are not resolved by Stage 4B.2C.1.
+
+## 4B.2C.2 update
+
+Stage 4B.2C.2 adds an explicit integrity anchor/policy, anchored accounting append verification, recovery anchor checks, and affirmative mock authorization enforcement. See `docs/development/stage-4b2c2-durable-integrity.md`. Remaining gaps are documented there honestly; 4B.2C.1 carry-forward and real-execution blockers remain unless explicitly closed.

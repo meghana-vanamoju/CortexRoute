@@ -27,6 +27,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         evidence_root=Path(args.evidence_root) if args.evidence_root else None,
         expected_policy=policy,
         experiment_id=args.experiment_id,
+        anchor_path=Path(args.anchor) if getattr(args, "anchor", None) else None,
     ).inspect()
     payload = {
         "ok": report.ok,
@@ -78,7 +79,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
     decision = ReconciliationDecision.model_validate(
         json.loads(Path(args.decision).read_text(encoding="utf-8"))
     )
-    ledger = AccountingLedger(Path(args.ledger))
+    anchor = Path(args.anchor) if getattr(args, "anchor", None) else None
+    ledger = AccountingLedger(Path(args.ledger), anchor_path=anchor)
     rec = apply_reconciliation(
         ledger=ledger,
         decision=decision,
@@ -108,6 +110,7 @@ def main() -> int:
     i.add_argument("--policy", required=True)
     i.add_argument("--evidence-root")
     i.add_argument("--experiment-id")
+    i.add_argument("--anchor")
     i.set_defaults(func=cmd_inspect)
 
     v = sub.add_parser("validate-decision")
@@ -119,6 +122,7 @@ def main() -> int:
     a.add_argument("--policy", required=True)
     a.add_argument("--decision", required=True)
     a.add_argument("--evidence-root")
+    a.add_argument("--anchor")
     a.add_argument("--confirm", action="store_true")
     a.set_defaults(func=cmd_apply)
 

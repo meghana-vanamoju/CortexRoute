@@ -132,21 +132,25 @@ def _verify_evidence_ref(
     actual = hashlib.sha256(data).hexdigest()
     if actual != expected_checksum:
         raise ReconciliationError(f"Evidence checksum mismatch: {ref}")
-    # best-effort payload identity checks
     try:
         payload = json.loads(data.decode("utf-8"))
     except Exception as exc:
         raise ReconciliationError(f"Corrupted evidence: {ref}") from exc
     if not isinstance(payload, dict):
         raise ReconciliationError(f"Corrupted evidence: {ref}")
-    exp = payload.get("experiment_id")
-    if exp is not None and exp != decision.experiment_id:
+    # Required identity fields for transition-specific evidence justification.
+    for field in ("experiment_id", "reservation_id"):
+        if field not in payload:
+            raise ReconciliationError(f"Evidence missing required field {field}: {ref}")
+    if payload.get("experiment_id") != decision.experiment_id:
         raise ReconciliationError(f"Evidence experiment mismatch: {ref}")
-    # observation_id may not equal observation_key; reject obvious mismatch when key embedded
+    if payload.get("reservation_id") != decision.reservation_id:
+        raise ReconciliationError(f"Evidence reservation mismatch: {ref}")
     if "observation_key" in payload and payload.get("observation_key") != decision.observation_key:
         raise ReconciliationError(f"Evidence observation mismatch: {ref}")
-    if "reservation_id" in payload and payload.get("reservation_id") != decision.reservation_id:
-        raise ReconciliationError(f"Evidence reservation mismatch: {ref}")
+    # observation_id required where present; require at least one identifier
+    if "observation_id" not in payload and "observation_key" not in payload:
+        raise ReconciliationError(f"Evidence missing observation identifier: {ref}")
 
 
 def apply_reconciliation(

@@ -327,7 +327,7 @@ class AccountingLedger:
         return self.path.with_name(self.path.name + ".integrity.json")
 
     @property
-    def anchor_store(self):
+    def anchor_store(self) -> Any:
         if self.anchor_path is None:
             return None
         from cortexroute.research.harness.integrity import IntegrityAnchorStore
@@ -348,7 +348,7 @@ class AccountingLedger:
         self.bound_limits = limits
         self._limits_bound = True
 
-    def load_integrity_policy(self):
+    def load_integrity_policy(self) -> Any:
         p = self.integrity_policy_path
         if not p.exists():
             self.integrity_policy = None

@@ -1,0 +1,101 @@
+# Stage 4B.2C.2 — Durable Storage, Ledger Integrity, and Trusted Integrity Anchoring
+
+## Status
+
+Offline/mock-only development. No real provider dispatch, authentication, credentials, API spending, or model downloads. REAL execution remains rejected unconditionally in both research runners. Groq remains fail-closed. No automatic redispatch. No automatic uncertain-budget release. No Stage 4B.2C.3 implementation.
+
+## Implementation baseline
+
+- Branch: `feature/controlled-empirical-execution`
+- Starting HEAD: `6074fb72a45018d5f9a93d7e5a8699ab493a566c`
+- Protected release: `v1.0.0` = `e56d3834affdaf0ab2cb2f15fbe653fe870ca8ca` (unchanged)
+
+## Actual integrity architecture
+
+- `src/cortexroute/research/harness/integrity.py`: `LedgerIntegrityAnchor` (HashedRecord), `LedgerIntegrityPolicy`, `IntegrityAnchorStore`, `compute_ledger_head`, typed `AnchorVerificationResult`/codes, trust modes.
+- `AccountingLedger` supports `anchor_path` and `integrity_mode` (`legacy_unanchored` default for backward compat; anchored mode via integrity policy).
+- Every authoritative accounting mutation through `append_checked` / `_append_validated_under_lock`: verify anchor before append, append JSONL durably, compute head, advance anchor, verify anchor agreement. If anchor advancement fails/uncertain, raises `AccountingError` and blocks further operations.
+- Reconciliation apply uses ledger anchored append under lock; it does not bypass anchor enforcement.
+- Recovery inspector reports anchor presence/validity/mismatch as blocking findings.
+
+## Trust model
+
+| Mode | Meaning | Guarantees | Not guaranteed |
+|---|---|---|---|
+| `local_external_limited` | Anchor stored at operator-configured path outside ledger/repo as configured; same-user processes may still have authority depending on local permissions. | Detects accidental/local corruption, checksum mismatch, ledger-ahead/anchor-ahead, suffix truncation/complete deletion when anchor survives and is not modified together. | No cryptographic authenticity. No protection against malicious same-user process, admin/root, or compromised filesystem. Not independently trusted by path alone. |
+| `independently_protected_attested` | Only when an actual independent trust boundary is attested/reviewed by project owner. | Conditional on that boundary. | Not established by this implementation; do not claim it exists. |
+| `legacy_unanchored` | Existing offline inspection/dev fixtures without integrity policy. | Existing seq/checksum/transition checks only. | No suffix truncation/complete deletion detection. Not real-execution eligible. |
+
+Checksums are integrity signals, not cryptographic authenticity. No blockchain, no cloud service, no signing keys, no sudo.
+
+## Initialization and migration
+
+- Anchor initialization is explicit: `AccountingLedger.initialize_integrity(..., operator_confirmation="I_CONFIRM_INTEGRITY_INITIALIZATION")`.
+- Never auto-initialize missing anchor during ordinary runner startup, recovery inspection, or reconciliation.
+- Missing anchor on an already-anchored experiment is not regenerated; initialization attempt fails closed.
+- Migration from legacy unanchored to anchored creates a new integrity baseline; it does **not** retrospectively prove historical completeness.
+- Original ledger records are preserved; no historical evidence migration.
+
+## Integrity-mode downgrade prevention
+
+- `*.integrity.json` binds integrity mode and anchor path ref. If present, `AccountingLedger` loads it and requires anchor verification.
+- Anchor path cannot be silently redirected to a different path than policy.
+- Missing anchor file in anchored mode fails closed. Omitted anchor arg does not downgrade anchored experiment.
+
+## Detection guarantees and limitations
+
+Detected (when anchor survives and is verified): missing required anchor, corrupted anchor, anchor checksum mismatch, anchor experiment/policy/ledger identity mismatch, suffix truncation (ledger behind anchor), complete ledger deletion (ledger missing while anchor exists), ledger ahead of anchor, anchor ahead of ledger / rollback to older ledger with surviving newer anchor, attempted downgrade/reinit.
+
+Not reliably detectable: deletion/rollback of all relevant files and anchors together under same authority; malicious same-user/admin rewriting ledger+anchor; filesystem lying about durability; compromised OS/filesystem.
+
+All inconsistent/unverifiable states: fail closed, no mutation, no auto-repair, no auto-redispatch, no uncertain budget release.
+
+## Durable ledger/anchor publication sequence
+
+For each authoritative accounting mutation under ledger lock:
+1. Validate policy/binding and anchor state.
+2. Validate intended record/transition.
+3. Verify anchor against current ledger head.
+4. Append ledger record with fsync (`append_jsonl_safe`).
+5. Compute new ledger head and advance anchor (atomic write+fsync+dir fsync).
+6. Verify ledger and anchor agreement.
+7. Only then permit next eligible operation.
+
+If append succeeds and anchor advancement fails/uncertain: raise blocking error; ledger-ahead-of-anchor state is preserved for recovery; no additional uncertainty records appended through inconsistent anchored ledger.
+
+No atomicity claimed across independent files.
+
+## Storage and locking
+
+- Existing `storage.py` keeps POSIX safeguards (O_NOFOLLOW, O_DIRECTORY, owner/perm checks, fd verification, atomic write, append+fsync, dir fsync). WP3 dir-fd-relative hardening and full TOCTOU mitigation are partially addressed by existing primitives; additional dir_fd-relative refactor is a remaining hardening item.
+- `locks.py` remains advisory flock with owner/perm/inode checks. WP4 stable-dir identity hardening and lock-order enforcement are partially documented/enforced; deeper pathname-replacement hardening remains.
+- Lock order: local inference lock -> experiment lock -> ledger/accounting lock. Non-reentrant flock fd behavior requires care; reconciliation uses ledger lock and calls internal locked append helper.
+
+## Reconciliation behavior
+
+- Reconciliation decisions require mandatory bindings/checksums and explicit confirmation.
+- Evidence for terminal transitions requires supporting refs, checksums, and required identity fields (`experiment_id`, `reservation_id`, observation identifier).
+- Apply validates policy, identity, expected state, ledger checksum, evidence checksums/identity, duplicate/stale/unsupported transitions under lock.
+- Reconciliation append uses anchored accounting append path.
+
+## Offline CLI usage
+
+- `scripts/research_recovery.py inspect --ledger ... --policy ... [--evidence-root ...] [--experiment-id ...] [--anchor ...]`
+- `scripts/research_recovery.py validate-decision --decision ...`
+- `scripts/research_recovery.py apply --ledger ... --policy ... --decision ... [--evidence-root ...] [--anchor ...] --confirm`
+- Read-only operations remain read-only. Apply requires explicit `--confirm`. No real-dispatch commands.
+
+## Remaining real-execution blockers
+
+- Trusted external integrity anchor with actual independent trust boundary not established/reviewed.
+- Storage pathname TOCTOU and dir_fd-relative hardening incomplete across all critical paths.
+- Advisory lock pathname replacement/same-user-admin residual risks.
+- Real-provider resource monitoring.
+- Defensible provider cost bounds (Groq unresolved).
+- Real dispatch-time authorization enforcement.
+- Complete WP6 carry-forward: conflicting reconciliation decisions across independent processes, lock termination/restart/interruption fsync-failure matrix, CLI exit-code/safe-output exhaustive matrix, transition-specific evidence justification completeness.
+- No cryptographic authenticity / no protection against malicious local admin.
+
+## Limitations
+
+This stage improves offline/mock-only integrity and fail-closed behavior. It does not claim independently trusted storage, cryptographic authenticity, complete tamper resistance, or exactly-once execution.

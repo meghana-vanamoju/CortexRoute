@@ -808,7 +808,14 @@ def test_wp3_unsupported_transition_rejected(tmp_path: Path):
     # RESERVED -> COMPLETED is not legal directly? LEGAL_TRANSITIONS[RESERVED] = {DISPATCHED, FAILED, UNCERTAIN}  # noqa: E501
     ev_dir = c["root"] / "exp-c1"
     ev_dir.mkdir(parents=True, exist_ok=True)
-    (ev_dir / "obs.json").write_bytes(b"{}")
+    obs_payload = {
+        "experiment_id": c["m"].experiment_id,
+        "reservation_id": "res-1",
+        "observation_key": "obskey1",
+        "observation_id": "obs-1",
+        "status": "success",
+    }
+    (ev_dir / "obs.json").write_text(json.dumps(obs_payload), encoding="utf-8")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,

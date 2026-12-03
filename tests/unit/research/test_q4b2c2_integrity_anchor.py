@@ -41,13 +41,13 @@ def _rec(
     tx: str,
     obs: str = "ok1",
     *,
-    from_state=None,
-    to_state=AttemptReservationState.RESERVED,
-    reserved="0.100000",
-    committed="0.000000",
-    cost_known=True,
-    note="r",
-):
+    from_state: AttemptReservationState | None = None,
+    to_state: AttemptReservationState = AttemptReservationState.RESERVED,
+    reserved: str = "0.100000",
+    committed: str = "0.000000",
+    cost_known: bool = True,
+    note: str = "r",
+) -> AccountingRecord:
     return AccountingRecord.build(
         seq=seq,
         transaction_id=tx,
@@ -69,7 +69,7 @@ def _rec(
     )
 
 
-def _init_anchored(tmp_path: Path, *, with_record: bool = False):
+def _init_anchored(tmp_path: Path, *, with_record: bool = False) -> tuple[Path, Path, AccountingPolicyBinding]:
     ledger_path = tmp_path / "ledger.jsonl"
     anchor_path = tmp_path / "anchor" / "ledger.anchor.json"
     policy = _policy()
@@ -88,7 +88,7 @@ def _init_anchored(tmp_path: Path, *, with_record: bool = False):
     return ledger_path, anchor_path, policy
 
 
-def test_wp1_wp2_valid_initialized_empty_ledger(tmp_path: Path):
+def test_wp1_wp2_valid_initialized_empty_ledger(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
     ledger.load_policy_binding()
@@ -101,7 +101,7 @@ def test_wp1_wp2_valid_initialized_empty_ledger(tmp_path: Path):
     assert anchor.last_seq is None
 
 
-def test_wp1_wp2_valid_non_empty_ledger(tmp_path: Path):
+def test_wp1_wp2_valid_non_empty_ledger(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path, with_record=True)
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
     ledger.load_policy_binding()
@@ -117,7 +117,7 @@ def test_wp1_wp2_valid_non_empty_ledger(tmp_path: Path):
     assert result.ok
 
 
-def test_wp2_missing_required_anchor(tmp_path: Path):
+def test_wp2_missing_required_anchor(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     anchor_path.unlink()
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
@@ -126,7 +126,7 @@ def test_wp2_missing_required_anchor(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_corrupted_anchor(tmp_path: Path):
+def test_wp2_corrupted_anchor(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     anchor_path.write_text("{bad json", encoding="utf-8")
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
@@ -135,7 +135,7 @@ def test_wp2_corrupted_anchor(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_anchor_checksum_mismatch(tmp_path: Path):
+def test_wp2_anchor_checksum_mismatch(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     payload = json.loads(anchor_path.read_text(encoding="utf-8"))
     payload["record_count"] = 999
@@ -146,7 +146,7 @@ def test_wp2_anchor_checksum_mismatch(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_wrong_experiment_identity(tmp_path: Path):
+def test_wp2_wrong_experiment_identity(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     store = IntegrityAnchorStore(anchor_path)
     anchor = store.load()
@@ -167,7 +167,7 @@ def test_wp2_wrong_experiment_identity(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_wrong_accounting_policy(tmp_path: Path):
+def test_wp2_wrong_accounting_policy(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     store = IntegrityAnchorStore(anchor_path)
     anchor = store.load()
@@ -186,7 +186,7 @@ def test_wp2_wrong_accounting_policy(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_wrong_ledger_identity(tmp_path: Path):
+def test_wp2_wrong_ledger_identity(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     store = IntegrityAnchorStore(anchor_path)
     anchor = store.load()
@@ -207,7 +207,7 @@ def test_wp2_wrong_ledger_identity(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_valid_prefix_suffix_truncation(tmp_path: Path):
+def test_wp2_valid_prefix_suffix_truncation(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path, with_record=True)
     # append second record
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
@@ -241,7 +241,7 @@ def test_wp2_valid_prefix_suffix_truncation(tmp_path: Path):
         ledger2.load()
 
 
-def test_wp2_complete_ledger_deletion(tmp_path: Path):
+def test_wp2_complete_ledger_deletion(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path, with_record=True)
     ledger_path.unlink()
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
@@ -250,7 +250,7 @@ def test_wp2_complete_ledger_deletion(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_ledger_and_policy_deletion_anchor_survives(tmp_path: Path):
+def test_wp2_ledger_and_policy_deletion_anchor_survives(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path, with_record=True)
     # remove ledger, policy, and integrity policy - external anchor survives
     ledger_path.unlink()
@@ -272,7 +272,7 @@ def test_wp2_ledger_and_policy_deletion_anchor_survives(tmp_path: Path):
     )
 
 
-def test_wp2_ledger_ahead_of_anchor(tmp_path: Path):
+def test_wp2_ledger_ahead_of_anchor(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path, with_record=True)
     # Manually append to ledger without advancing anchor
     rec2 = AccountingRecord.build(
@@ -299,7 +299,7 @@ def test_wp2_ledger_ahead_of_anchor(tmp_path: Path):
         ledger.load()
 
 
-def test_wp2_anchor_ahead_of_ledger(tmp_path: Path):
+def test_wp2_anchor_ahead_of_ledger(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path, with_record=True)
     # Advance anchor by appending properly, then roll back ledger
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
@@ -333,12 +333,12 @@ def test_wp2_anchor_ahead_of_ledger(tmp_path: Path):
         ledger2.load()
 
 
-def test_wp2_rollback_to_older_ledger_with_surviving_newer_anchor(tmp_path: Path):
+def test_wp2_rollback_to_older_ledger_with_surviving_newer_anchor(tmp_path: Path) -> None:
     # same as anchor ahead of ledger - surviving newer anchor detects rollback
     test_wp2_anchor_ahead_of_ledger(tmp_path)
 
 
-def test_wp2_attempted_integrity_mode_downgrade(tmp_path: Path):
+def test_wp2_attempted_integrity_mode_downgrade(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     # Try to load without anchor path - integrity policy exists, should bind anchor from policy
     ledger = AccountingLedger(ledger_path)
@@ -348,7 +348,7 @@ def test_wp2_attempted_integrity_mode_downgrade(tmp_path: Path):
     assert ledger.anchor_path == anchor_path
 
 
-def test_wp2_missing_anchor_followed_by_attempted_reinitialization(tmp_path: Path):
+def test_wp2_missing_anchor_followed_by_attempted_reinitialization(tmp_path: Path) -> None:
     ledger_path, anchor_path, _pol = _init_anchored(tmp_path)
     anchor_path.unlink()
     ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
