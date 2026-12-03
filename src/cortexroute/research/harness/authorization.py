@@ -80,6 +80,7 @@ class ResearchExecutionAuthorization(HashedRecord):
     approved_warmup_requests: int = Field(ge=0, le=100)
     execution_scope: str
     allow_real_execution: bool = False
+    mock_execution_only: bool = True
 
     @field_validator("approval_id", "approver", "execution_scope")
     @classmethod
@@ -137,11 +138,11 @@ class ResearchExecutionAuthorization(HashedRecord):
             out[key] = v
         return FrozenDict(out)
 
-    @field_validator("allow_real_execution")
+    @field_validator("allow_real_execution", "mock_execution_only")
     @classmethod
-    def _allow_real(cls, value: Any) -> bool:
+    def _bool_flags(cls, value: Any, info: Any) -> bool:
         if not isinstance(value, bool):
-            raise ValueError("allow_real_execution must be boolean")
+            raise ValueError(f"{info.field_name} must be boolean")
         return value
 
     @model_validator(mode="after")
@@ -152,6 +153,10 @@ class ResearchExecutionAuthorization(HashedRecord):
             return self
         if self.expires_at_utc <= self.approved_at_utc:
             raise ValueError("expires_at_utc must be after approved_at_utc")
+        if self.allow_real_execution and self.mock_execution_only:
+            raise ValueError("allow_real_execution cannot be combined with mock_execution_only")
+        if self.allow_real_execution:
+            raise ValueError("real execution authorizations are not supported")
         per_req = Decimal(self.per_request_cost_ceiling_usd)
         agg = Decimal(self.aggregate_cost_ceiling_usd)
         if per_req > agg:

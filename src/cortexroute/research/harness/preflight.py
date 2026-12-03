@@ -37,7 +37,7 @@ from cortexroute.research.schemas.manifest import ExperimentManifest
 from cortexroute.research.storage import EvidenceStorageError, validate_external_evidence_dir
 
 INITIAL_RESEARCH_ALLOWLIST: frozenset[str] = frozenset(
-    {"ollama/llama3.2:latest", "groq/openai/gpt-oss-20b"}
+    {"ollama/llama3.2:latest", "ollama/phi4-mini:latest", "groq/openai/gpt-oss-20b"}
 )
 DEFERRED_MODELS: frozenset[str] = frozenset(
     {

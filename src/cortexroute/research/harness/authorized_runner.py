@@ -163,15 +163,27 @@ class AuthorizedResearchRunner:
             raise AuthorizedRunnerError(
                 f"Unsupported execution mode: {self.manifest.execution_mode}"
             )
+        if self.authorization.allow_real_execution:
+            raise AuthorizedRunnerError("Real-execution authorization not allowed for mock runner")
+        if not bool(getattr(self.authorization, "mock_execution_only", False)):
+            raise AuthorizedRunnerError("Mock-only authorization required")
         name = str(getattr(self.adapter, "name", "")).lower()
+        cls = self.adapter.__class__
+        cls_name = cls.__name__.lower()
+        mod = str(getattr(cls, "__module__", "")).lower()
+        provider_name = str(getattr(self.adapter, "provider_name", "")).lower()
         if "live" in name or "real" in name:
             raise AuthorizedRunnerError("Live/real adapter rejected")
-        cls_name = self.adapter.__class__.__name__.lower()
         if "live" in cls_name or "realprovider" in cls_name:
             raise AuthorizedRunnerError("Live/real adapter rejected")
-        provider_name = str(getattr(self.adapter, "provider_name", "")).lower()
         if provider_name in {"ollama", "groq", "gemini", "openrouter"}:
             raise AuthorizedRunnerError("Real provider adapter rejected")
+        if mod.startswith("cortexroute.providers") and "simulation" not in mod:
+            raise AuthorizedRunnerError("Real provider adapter rejected")
+        # approved mock adapters must be explicit mock/sim/fake/deterministic test doubles
+        approved_tokens = ("mock", "sim", "fake", "deterministic", "stub")
+        if not any(tok in cls_name or tok in name or tok in mod for tok in approved_tokens):
+            raise AuthorizedRunnerError("Unapproved adapter for mock-only runner")
 
     def _preflight(self) -> None:
         self._require_mock_only()
@@ -625,6 +637,22 @@ class AuthorizedResearchRunner:
                 )
                 self._append(rec, policy)
             except Exception as exc:  # noqa: BLE001
+                try:
+                    recs = self.ledger.load()
+                    seq = self._next_seq(recs)
+                    rec = self._make_record(
+                        seq=seq,
+                        tx=f"tx-{attempt.observation_key[:20]}-uncertain-finalize",
+                        attempt=attempt,
+                        from_state=AttemptReservationState.DISPATCHED,
+                        to_state=AttemptReservationState.UNCERTAIN,
+                        reserved_cost_usd="0.000000",
+                        cost_known=False,
+                        note=f"stage:accounting_finalize_failed:{type(exc).__name__}",
+                    )
+                    self._append(rec, policy)
+                except Exception:  # noqa: BLE001
+                    pass
                 uncertain += 1
                 return RunnerSummary(
                     False,

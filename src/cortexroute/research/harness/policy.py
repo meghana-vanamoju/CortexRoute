@@ -10,7 +10,7 @@ from cortexroute.research.schemas.common import EvidenceMode
 from cortexroute.research.schemas.manifest import ExperimentManifest
 
 ALLOWED_MODEL_KEYS: frozenset[str] = frozenset(
-    {"ollama/llama3.2:latest", "groq/openai/gpt-oss-20b"}
+    {"ollama/llama3.2:latest", "ollama/phi4-mini:latest", "groq/openai/gpt-oss-20b"}
 )
 
 
