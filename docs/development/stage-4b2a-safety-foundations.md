@@ -251,3 +251,8 @@ Q1/Q2 residual disclosures remain in force: advisory lock pathname pre-open repl
 - Reconciliation/runtime dispatch-time revalidation not implemented.
 
 No production readiness, exactly-once execution, guaranteed provider billing limits, or complete security is claimed.
+
+## Stage 4B.2B update (mock-only runner)
+
+- Implemented (mock-only): `AuthorizedResearchRunner` with strict preflight, deterministic scheduling, reservation/dispatch-intent accounting records, deterministic mock adapter boundary, mock evidence persistence, conservative uncertain/fail-closed behavior, and no-network/REAL-rejection tests.
+- Still deferred: real execution, real provider auth/dispatch, reconciliation runtime, trusted integrity anchor, full suffix truncation detection, dispatch-time resource monitoring, exhaustive preflight/CLI rejection matrices, and cryptographic authorization/authenticity.
