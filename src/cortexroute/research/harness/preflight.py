@@ -16,6 +16,11 @@ from typing import Any
 
 from cortexroute.domain import ProviderName
 from cortexroute.registry.pricing import PricingSnapshot, load_pricing_snapshot
+from cortexroute.research.harness.accounting import (
+    AccountingError,
+    AccountingLedger,
+    AccountingPolicyBinding,
+)
 from cortexroute.research.harness.authorization import (
     AuthorizationError,
     ResearchExecutionAuthorization,
@@ -125,6 +130,9 @@ def run_offline_preflight(
     pricing_snapshot: PricingSnapshot | None = None,
     pricing_snapshot_path: str | Path | None = None,
     now_utc: datetime | None = None,
+    strict_empirical: bool = False,
+    ledger_path: Path | None = None,
+    expected_accounting_policy: AccountingPolicyBinding | None = None,
 ) -> OfflinePreflightResult:
     now = now_utc or datetime.now(UTC)
     issues: list[PreflightIssue] = []
@@ -142,7 +150,10 @@ def run_offline_preflight(
     snapshot = None
     try:
         snapshot = load_and_validate_bound_inputs(
-            manifest=manifest, binding=binding, base_dir=dataset_base_dir
+            manifest=manifest,
+            binding=binding,
+            base_dir=dataset_base_dir,
+            strict_report_binding=strict_empirical,
         )
     except ManifestBindingError as exc:
         issues.append(_issue("error", "binding_invalid", str(exc)))
@@ -326,6 +337,69 @@ def run_offline_preflight(
         issues.append(
             _issue("warning", "concurrency_unexpected", "Cloud concurrency should be 1 for pilot")
         )
+
+    # Accounting / ledger readiness (offline only)
+    if ledger_path is not None:
+        try:
+            ledger = AccountingLedger(Path(ledger_path))
+            if expected_accounting_policy is not None:
+                ledger.require_authorized_binding(expected_accounting_policy)
+            elif ledger.policy_binding_path.exists():
+                loaded = ledger.load_policy_binding()
+                if authorization is not None:
+                    expected = AccountingPolicyBinding.from_authorization(
+                        manifest=manifest, binding=binding, authorization=authorization
+                    )
+                    if loaded is None or loaded.model_dump(mode="json") != expected.model_dump(
+                        mode="json"
+                    ):
+                        issues.append(
+                            _issue(
+                                "error",
+                                "accounting_policy_mismatch",
+                                "Accounting policy binding mismatch",
+                            )
+                        )
+            recs = ledger.load()
+            summary = ledger.summary(recs)
+            if summary.total_requests >= manifest.limits.max_requests:
+                issues.append(
+                    _issue("error", "budget_exhausted", "Total request allowance exhausted")
+                )
+            for model, used in summary.per_model_requests.items():
+                limit = manifest.limits.max_requests_per_model.get(model)
+                if limit is not None and used >= limit:
+                    issues.append(
+                        _issue(
+                            "error",
+                            "budget_exhausted",
+                            f"Per-model request allowance exhausted: {model}",
+                        )
+                    )
+            from decimal import Decimal as _D
+
+            if _D(summary.total_reserved_usd) >= _D(
+                manifest.limits.max_estimated_cost_usd_aggregate
+            ):
+                issues.append(_issue("error", "budget_exhausted", "Aggregate budget exhausted"))
+            if summary.uncertain_reservations > 0:
+                issues.append(
+                    _issue(
+                        "error",
+                        "durability_uncertainty",
+                        "Unresolved uncertain reservations in ledger",
+                    )
+                )
+        except AccountingError as exc:
+            msg = str(exc)
+            code = "ledger_invalid"
+            if "Missing initialized ledger" in msg:
+                code = "ledger_missing"
+            elif "policy binding mismatch" in msg.lower():
+                code = "accounting_policy_mismatch"
+            issues.append(_issue("error", code, msg))
+        except Exception as exc:  # noqa: BLE001
+            issues.append(_issue("error", "ledger_check_failed", str(exc)))
 
     ok = not any(i.severity == "error" for i in issues)
     return OfflinePreflightResult(

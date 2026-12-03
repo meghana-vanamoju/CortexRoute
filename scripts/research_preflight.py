@@ -94,6 +94,8 @@ def cmd_preflight(args: argparse.Namespace) -> int:
         evidence_root=Path(args.evidence_root),
         repo_root=Path(args.repo_root) if args.repo_root else None,
         pricing_snapshot_path=args.pricing_snapshot,
+        strict_empirical=bool(getattr(args, "strict_empirical", False)),
+        ledger_path=Path(args.ledger) if getattr(args, "ledger", None) else None,
     )
     payload = {
         "ok": result.ok,
@@ -166,6 +168,8 @@ def main() -> int:
     p.add_argument("--evidence-root", required=True)
     p.add_argument("--repo-root")
     p.add_argument("--pricing-snapshot")
+    p.add_argument("--strict-empirical", action="store_true")
+    p.add_argument("--ledger")
     p.set_defaults(func=cmd_preflight)
 
     p = sub.add_parser("ledger-inspect")

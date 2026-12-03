@@ -321,16 +321,21 @@ def test_storage_append_dir_fsync_failure_reports_uncertain(
 # --- Locking (independent processes, spawn) ---
 
 
-def _lock_hold(path: str, hold_s: float, q: Any, ready: Any = None) -> None:
+def _lock_hold(
+    path: str, hold_s: float, q: Any, ready: Any = None, release_after: Any = None
+) -> None:
     from cortexroute.research.harness.locks import advisory_lock
 
     with advisory_lock(Path(path), lock_name="test", exclusive=True, timeout_seconds=2.0):
         if ready is not None:
             ready.put("ready")
         q.put("acquired")
-        import time
+        if release_after is not None:
+            release_after.wait(timeout=10)
+        else:
+            import time
 
-        time.sleep(hold_s)
+            time.sleep(hold_s)
     q.put("released")
 
 
@@ -384,16 +389,19 @@ def test_lock_exclusive_acquisition_independent_process(tmp_path: Path) -> None:
     lock = tmp_path / "l.lock"
     q: Any = spawn.Queue()
     ready: Any = spawn.Queue()
-    p1 = spawn.Process(target=_lock_hold, args=(str(lock), 0.5, q, ready))
+    release_after: Any = spawn.Event()
+    p1 = spawn.Process(target=_lock_hold, args=(str(lock), 0.0, q, ready, release_after))
     p1.start()
     assert ready.get(timeout=5) == "ready"
     p2 = spawn.Process(target=_lock_try, args=(str(lock), 0.0, q))
     p2.start()
-    p2.join(5)
-    p1.join(5)
+    p2.join(10)
+    release_after.set()
+    p1.join(10)
     results = [q.get(timeout=5) for _ in range(3)]
     assert "ResearchLockError" in results
     assert "acquired" in results
+    assert "released" in results
 
 
 def test_lock_bounded_timeout(tmp_path: Path) -> None:
