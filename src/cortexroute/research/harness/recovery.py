@@ -37,6 +37,8 @@ class RecoveryClassification(StrEnum):
     CORRUPTED_OR_INCONSISTENT = "corrupted_or_inconsistent"
     MISSING_INITIALIZED_LEDGER = "missing_initialized_ledger"
     MISSING_OR_MISMATCHED_ACCOUNTING_POLICY = "missing_or_mismatched_accounting_policy"
+    MISSING_REQUIRED_ANCHOR = "missing_required_anchor"
+    ANCHOR_INCONSISTENT = "anchor_inconsistent"
 
 
 class RecoverySeverity(StrEnum):
@@ -85,6 +87,10 @@ class RecoveryReport:
     attempts: tuple[AttemptRecoveryState, ...]
     findings: tuple[RecoveryFinding, ...]
     blocked: bool
+    anchor_path: str | None = None
+    anchor_present: bool | None = None
+    anchor_valid: bool | None = None
+    integrity_mode: str = "legacy_unanchored"
 
     @property
     def ok(self) -> bool:
@@ -209,16 +215,20 @@ class RecoveryInspector:
     evidence_root: Path | None = None
     expected_policy: AccountingPolicyBinding | None = None
     experiment_id: str | None = None
+    anchor_path: Path | None = None
 
     def inspect(self) -> RecoveryReport:
         checked_at = _now()
         findings: list[RecoveryFinding] = []
         attempts: list[AttemptRecoveryState] = []
-        ledger = AccountingLedger(self.ledger_path)
+        ledger = AccountingLedger(self.ledger_path, anchor_path=self.anchor_path)
         policy_present = ledger.policy_binding_path.exists()
         policy_valid = False
         ledger_present = self.ledger_path.exists()
         ledger_valid = False
+        anchor_present: bool | None = None
+        anchor_valid: bool | None = None
+        integrity_mode = "legacy_unanchored"
         records: list[AccountingRecord] = []
         policy: AccountingPolicyBinding | None = None
 
@@ -261,13 +271,85 @@ class RecoveryInspector:
                 )
             )
 
+        # Integrity policy / anchor checks
+        try:
+            ledger.load_integrity_policy()
+        except AccountingError as exc:
+            findings.append(
+                RecoveryFinding(
+                    code="integrity_policy_invalid",
+                    severity=RecoverySeverity.BLOCKING,
+                    message=f"Invalid integrity policy: {type(exc).__name__}",
+                )
+            )
+        if ledger.integrity_policy is not None:
+            integrity_mode = str(ledger.integrity_policy.integrity_mode.value)
+            anchor_present = ledger.anchor_path.exists() if ledger.anchor_path else False
+            if not anchor_present:
+                findings.append(
+                    RecoveryFinding(
+                        code="missing_required_anchor",
+                        severity=RecoverySeverity.BLOCKING,
+                        message="Missing required integrity anchor",
+                    )
+                )
+        elif self.anchor_path is not None:
+            anchor_present = self.anchor_path.exists()
+            integrity_mode = "local_external_limited"
+        # If anchor exists but ledger is missing, that's blocking.
+        if anchor_present and not ledger_present:
+            findings.append(
+                RecoveryFinding(
+                    code="ledger_missing_anchor_present",
+                    severity=RecoverySeverity.BLOCKING,
+                    message="Ledger missing while integrity anchor exists",
+                )
+            )
+
         # Ledger checks
         try:
             records = ledger.load()
             ledger_valid = True
+            if ledger.integrity_policy is not None:
+                anchor_valid = True
         except AccountingError as exc:
             msg = str(exc)
-            if "Missing initialized ledger" in msg:
+            if "Anchor verification failed" in msg or (
+                "anchor" in msg.lower() and "integrity" in msg.lower()
+            ):
+                anchor_valid = False
+                findings.append(
+                    RecoveryFinding(
+                        code="anchor_inconsistent",
+                        severity=RecoverySeverity.BLOCKING,
+                        message=f"Anchor/ledger integrity verification failed: {type(exc).__name__}",  # noqa: E501
+                        observed={"detail": msg[:300]},
+                    )
+                )
+                # try loading records without anchor verification for inspection
+                try:
+                    # raw load bypassing anchor: temporarily disable anchor requirement
+                    saved_mode = ledger.integrity_mode
+                    ledger.integrity_mode = "legacy_unanchored"
+                    ledger._integrity_policy_loaded = True
+                    records = []
+                    if ledger.path.exists():
+                        with ledger.path.open("r", encoding="utf-8") as f:
+                            for _i, line in enumerate(f, start=1):
+                                text = line.strip()
+                                if not text:
+                                    continue
+                                try:
+                                    payload = json.loads(text)
+                                    records.append(AccountingRecord.model_validate(payload))
+                                except Exception:  # noqa: BLE001
+                                    records = []
+                                    break
+                    ledger.integrity_mode = saved_mode
+                except Exception:  # noqa: BLE001
+                    records = []
+                ledger_valid = False
+            elif "Missing initialized ledger" in msg:
                 findings.append(
                     RecoveryFinding(
                         code="missing_initialized_ledger",
@@ -275,6 +357,8 @@ class RecoveryInspector:
                         message="Missing initialized ledger",
                     )
                 )
+                records = []
+                ledger_valid = False
             else:
                 findings.append(
                     RecoveryFinding(
@@ -283,8 +367,8 @@ class RecoveryInspector:
                         message=f"Ledger invalid/corrupted: {type(exc).__name__}",
                     )
                 )
-            records = []
-            ledger_valid = False
+                records = []
+                ledger_valid = False
 
         exp_id = self.experiment_id or (
             policy.experiment_id if policy else (records[0].experiment_id if records else None)
@@ -447,6 +531,12 @@ class RecoveryInspector:
             attempts=tuple(sorted(attempts, key=lambda a: a.observation_key)),
             findings=tuple(findings),
             blocked=top_blocked,
+            anchor_path=str(self.anchor_path)
+            if self.anchor_path
+            else (str(ledger.anchor_path) if ledger.anchor_path else None),
+            anchor_present=anchor_present,
+            anchor_valid=anchor_valid,
+            integrity_mode=integrity_mode,
         )
 
     def _classify(

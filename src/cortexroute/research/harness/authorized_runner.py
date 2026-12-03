@@ -135,6 +135,7 @@ class AuthorizedResearchRunner:
         repo_root: Path | None = None,
         ledger_path: Path,
         adapter: MockAdapter,
+        anchor_path: Path | None = None,
         clock: Callable[[], datetime] | None = None,
         now_utc: datetime | None = None,
         cancel_check: Callable[[], bool] | None = None,
@@ -147,10 +148,11 @@ class AuthorizedResearchRunner:
         self.repo_root = repo_root
         self.ledger_path = ledger_path
         self.adapter = adapter
+        self.anchor_path = anchor_path
         self.clock = clock or (lambda: datetime.now(UTC))
         self._now_utc = now_utc
         self.cancel_check = cancel_check or (lambda: False)
-        self.ledger = AccountingLedger(ledger_path)
+        self.ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
         self._validated = False
         self._snapshot: ValidatedInputSnapshot | None = None
 
@@ -168,23 +170,21 @@ class AuthorizedResearchRunner:
             raise AuthorizedRunnerError("Real-execution authorization not allowed for mock runner")
         if not bool(getattr(self.authorization, "mock_execution_only", False)):
             raise AuthorizedRunnerError("Mock-only authorization required")
-        name = str(getattr(self.adapter, "name", "")).lower()
+        if not bool(getattr(self.authorization, "mock_execution_authorized", False)):
+            raise AuthorizedRunnerError("Affirmative mock execution authorization required")
         cls = self.adapter.__class__
+        if not bool(getattr(cls, "__cortexroute_approved_mock_adapter__", False)):
+            raise AuthorizedRunnerError("Only narrow approved deterministic mock adapters allowed")
+        name = str(getattr(self.adapter, "name", "")).lower()
         cls_name = cls.__name__.lower()
         mod = str(getattr(cls, "__module__", "")).lower()
         provider_name = str(getattr(self.adapter, "provider_name", "")).lower()
-        if "live" in name or "real" in name:
-            raise AuthorizedRunnerError("Live/real adapter rejected")
-        if "live" in cls_name or "realprovider" in cls_name:
+        if "live" in name or "real" in name or "live" in cls_name or "realprovider" in cls_name:
             raise AuthorizedRunnerError("Live/real adapter rejected")
         if provider_name in {"ollama", "groq", "gemini", "openrouter"}:
             raise AuthorizedRunnerError("Real provider adapter rejected")
         if mod.startswith("cortexroute.providers") and "simulation" not in mod:
             raise AuthorizedRunnerError("Real provider adapter rejected")
-        # approved mock adapters must be explicit mock/sim/fake/deterministic test doubles
-        approved_tokens = ("mock", "sim", "fake", "deterministic", "stub")
-        if not any(tok in cls_name or tok in name or tok in mod for tok in approved_tokens):
-            raise AuthorizedRunnerError("Unapproved adapter for mock-only runner")
 
     def _preflight(self) -> None:
         self._require_mock_only()

@@ -48,6 +48,7 @@ from cortexroute.research.schemas.report import DatasetValidationReport
 
 
 class FakeAdapter:
+    __cortexroute_approved_mock_adapter__ = True
     name = "deterministic_mock"
 
     def __init__(self, results=None):
@@ -218,6 +219,8 @@ def _auth(m, b, root, **kw):
         approved_warmup_requests=1,
         execution_scope="offline-test-warmup",
         allow_real_execution=False,
+        mock_execution_only=True,
+        mock_execution_authorized=True,
     )
     base.update(kw)
     return ResearchExecutionAuthorization.build(**base)
@@ -261,6 +264,7 @@ def test_wp1_rejects_real_mode(tmp_path: Path):
 
 def test_wp1_rejects_live_adapter_name(tmp_path: Path):
     class LiveAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "live_groq"
 
         def execute(self, request):
@@ -339,6 +343,7 @@ def test_wp4_dispatch_intent_before_invocation(tmp_path: Path):
     events = []
 
     class InspectAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def __init__(self, ledger_path):
@@ -400,6 +405,7 @@ def test_wp6_evidence_persisted(tmp_path: Path):
 
 def test_wp7_adapter_exception_marks_uncertain(tmp_path: Path):
     class BoomAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def execute(self, request):
@@ -424,6 +430,7 @@ def test_wp7_cancelled_before_invocation(tmp_path: Path):
 def test_wp7_existing_uncertain_blocks_rerun(tmp_path: Path):
     # first run causes uncertain
     class BoomAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def execute(self, request):
@@ -540,6 +547,7 @@ def test_wp1_requires_mock_only_authorization(tmp_path: Path):
 
 def test_wp1_rejects_real_provider_adapter(tmp_path: Path):
     class RealishAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
         provider_name = "ollama"
 
@@ -559,7 +567,7 @@ def test_wp1_rejects_unapproved_adapter(tmp_path: Path):
             return MockExecutionResult(success=True)
 
     runner, _ = _runner(tmp_path, adapter=PlainAdapter())
-    with pytest.raises(AuthorizedRunnerError, match="Unapproved adapter"):
+    with pytest.raises(AuthorizedRunnerError, match="approved deterministic mock"):
         runner.run()
 
 
@@ -570,6 +578,7 @@ def test_wp2_expired_authorization_before_invocation(tmp_path: Path):
     calls = {"n": 0}
 
     class FakeCheckAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def execute(self, request):
@@ -598,6 +607,7 @@ def test_wp2_modified_bound_inputs_before_invocation(tmp_path: Path):
     calls = {"n": 0}
 
     class FakeMutateAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def execute(self, request):
@@ -769,6 +779,7 @@ def test_wp4_unknown_synthetic_cost(tmp_path: Path):
 
 def test_wp5_reservation_append_failure_no_invocation(tmp_path: Path):
     class FakeCountingAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def __init__(self):
@@ -796,6 +807,7 @@ def test_wp5_reservation_append_failure_no_invocation(tmp_path: Path):
 
 def test_wp5_dispatch_intent_append_failure_no_invocation(tmp_path: Path):
     class FakeCountingAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def __init__(self):
@@ -920,6 +932,7 @@ def test_wp7_cancelled_during_invocation(tmp_path: Path):
     flag = {"cancel": False}
 
     class FakeCancelAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
 
         def execute(self, request):
@@ -1201,6 +1214,7 @@ def test_wp7_unsupported_execution_mode(tmp_path: Path):
 
 def test_wp7_real_provider_adapter_injection(tmp_path: Path):
     class FakeProviderAdapter:
+        __cortexroute_approved_mock_adapter__ = True
         name = "deterministic_mock"
         provider_name = "groq"
 

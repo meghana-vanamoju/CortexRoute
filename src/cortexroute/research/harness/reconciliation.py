@@ -255,6 +255,5 @@ def apply_reconciliation(
             note=f"reconciliation:{decision.reconciliation_reason}",
             created_at_utc=decision.decided_at_utc,
         )
-        ledger._validate_append(records, rec, limits=policy.to_limits())
-        append_jsonl_safe(ledger.path, rec.model_dump(mode="json"))
+        ledger._append_validated_under_lock(records, rec, limits=policy.to_limits())
         return rec

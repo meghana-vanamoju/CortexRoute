@@ -60,6 +60,7 @@ from cortexroute.research.schemas.report import DatasetValidationReport
 
 
 class FakeAdapter:
+    __cortexroute_approved_mock_adapter__ = True
     name = "deterministic_mock"
 
     def __init__(self, results=None):
@@ -231,6 +232,7 @@ def _auth(m, b, root, **kw):
         execution_scope="offline-test-warmup",
         allow_real_execution=False,
         mock_execution_only=True,
+        mock_execution_authorized=True,
     )
     base.update(kw)
     return ResearchExecutionAuthorization.build(**base)

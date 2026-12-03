@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -313,10 +313,29 @@ class AccountingLedger:
     _limits_bound: bool = False
     policy_binding: AccountingPolicyBinding | None = None
     _policy_binding_loaded: bool = False
+    anchor_path: Path | None = None
+    integrity_mode: str = "legacy_unanchored"  # legacy_unanchored|local_external_limited|independently_protected_attested  # noqa: E501
+    integrity_policy: Any = None
+    _integrity_policy_loaded: bool = False
 
     @property
     def policy_binding_path(self) -> Path:
         return self.path.with_name(self.path.name + ".policy.json")
+
+    @property
+    def integrity_policy_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".integrity.json")
+
+    @property
+    def anchor_store(self):
+        if self.anchor_path is None:
+            return None
+        from cortexroute.research.harness.integrity import IntegrityAnchorStore
+
+        return IntegrityAnchorStore(self.anchor_path)
+
+    def _require_anchor(self) -> bool:
+        return self.integrity_mode != "legacy_unanchored"
 
     def bind(self, *, experiment_id: str, limits: AccountingLimits) -> None:
         if self._limits_bound:
@@ -329,11 +348,38 @@ class AccountingLedger:
         self.bound_limits = limits
         self._limits_bound = True
 
+    def load_integrity_policy(self):
+        p = self.integrity_policy_path
+        if not p.exists():
+            self.integrity_policy = None
+            self._integrity_policy_loaded = True
+            return None
+        try:
+            from cortexroute.research.harness.integrity import LedgerIntegrityPolicy
+
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            policy = LedgerIntegrityPolicy.model_validate(payload)
+        except Exception as exc:
+            raise AccountingError(f"Invalid ledger integrity policy: {exc}") from exc
+        self.integrity_policy = policy
+        self._integrity_policy_loaded = True
+        self.integrity_mode = str(policy.integrity_mode.value)
+        # Bind anchor path from policy; never downgrade or redirect silently.
+        policy_anchor = Path(policy.anchor_path_ref)
+        if self.anchor_path is None:
+            self.anchor_path = policy_anchor
+        elif self.anchor_path != policy_anchor:
+            raise AccountingError(
+                "Integrity anchor path mismatch; anchored experiment cannot be redirected"
+            )
+        return policy
+
     def load_policy_binding(self) -> AccountingPolicyBinding | None:
         p = self.policy_binding_path
         if not p.exists():
             self.policy_binding = None
             self._policy_binding_loaded = True
+            self.load_integrity_policy()
             return None
         try:
             payload = json.loads(p.read_text(encoding="utf-8"))
@@ -345,6 +391,7 @@ class AccountingLedger:
         self.bound_experiment_id = binding.experiment_id
         self.bound_limits = binding.to_limits()
         self._limits_bound = True
+        self.load_integrity_policy()
         return binding
 
     def bind_authorized(self, binding: AccountingPolicyBinding) -> AccountingPolicyBinding:
@@ -389,6 +436,155 @@ class AccountingLedger:
         return advisory_lock(
             lock, lock_name="accounting_ledger", exclusive=True, timeout_seconds=5.0
         )
+
+    def _anchor_required_error(self, msg: str) -> AccountingError:
+        return AccountingError(msg)
+
+    def _verify_anchor_for_records(self, records: list[AccountingRecord]) -> None:
+        if not self._require_anchor():
+            return
+        store = self.anchor_store
+        if store is None:
+            raise self._anchor_required_error("Missing anchor store configuration")
+        policy = self.policy_binding or self.load_policy_binding()
+        if policy is None:
+            raise self._anchor_required_error("Missing policy binding for anchored ledger")
+        result = store.verify(
+            experiment_id=self.bound_experiment_id or policy.experiment_id,
+            policy_binding_checksum=policy.checksum_sha256,
+            ledger_path_ref=str(self.path),
+            ledger_path=self.path,
+            records=records,
+            expected_trust_mode=None,
+        )
+        if not result.ok:
+            raise self._anchor_required_error(
+                f"Anchor verification failed: {result.code.value}: {result.message}"
+            )
+
+    def _advance_anchor(self, records: list[AccountingRecord]) -> None:
+        if not self._require_anchor():
+            return
+        store = self.anchor_store
+        if store is None:
+            raise self._anchor_required_error("Missing anchor store configuration")
+        from cortexroute.research.harness.integrity import (
+            LedgerIntegrityAnchor,
+            compute_ledger_head,
+        )
+
+        policy = self.policy_binding or self.load_policy_binding()
+        if policy is None:
+            raise self._anchor_required_error("Missing policy binding for anchored ledger")
+        prev = store.load()
+        head = compute_ledger_head(records, ledger_path=self.path)
+        anchor = LedgerIntegrityAnchor.build(
+            anchor_id=f"anchor-{(prev.anchor_seq + 1) if prev else 1:06d}",
+            experiment_id=self.bound_experiment_id or policy.experiment_id,
+            ledger_path_ref=str(self.path),
+            policy_binding_checksum=policy.checksum_sha256,
+            ledger_sha256=head.ledger_sha256,
+            record_count=head.record_count,
+            last_seq=head.last_seq,
+            last_record_checksum=head.last_record_checksum,
+            last_transaction_id=head.last_transaction_id,
+            anchor_seq=(prev.anchor_seq + 1) if prev else 1,
+            previous_anchor_checksum=prev.checksum_sha256 if prev else None,
+            created_at_utc=records[-1].created_at_utc if records else datetime.now(UTC),
+            trust_mode=self.integrity_mode,
+        )
+        try:
+            store.save(anchor)
+            # verify after save
+            saved = store.load()
+            if saved is None:
+                raise self._anchor_required_error(
+                    "Anchor advancement uncertain: anchor missing after save"
+                )
+            self._verify_anchor_for_records(records)
+        except AccountingError:
+            raise
+        except Exception as exc:
+            raise self._anchor_required_error(
+                f"Anchor advancement failed/uncertain: {exc}"
+            ) from exc
+
+    def initialize_integrity(
+        self,
+        *,
+        binding: AccountingPolicyBinding,
+        anchor_path: Path,
+        integrity_mode: str = "local_external_limited",
+        operator_confirmation: str,
+        confirmation_token: str = "I_CONFIRM_INTEGRITY_INITIALIZATION",
+    ) -> Any:
+        """Explicitly initialize/migrate integrity anchor. Never automatic.
+
+        Migration from legacy unanchored to anchored establishes a new integrity
+        baseline; it does not retrospectively prove historical completeness.
+        """
+        if operator_confirmation != confirmation_token:
+            raise AccountingError("Explicit integrity initialization confirmation required")
+        with self._lock():
+            existing_policy = self.load_policy_binding()
+            if existing_policy is None:
+                raise AccountingError("Accounting policy binding must be initialized first")
+            if existing_policy.model_dump(mode="json") != binding.model_dump(mode="json"):
+                raise AccountingError("Accounting policy binding mismatch")
+            if self.integrity_policy_path.exists() or self.integrity_policy is not None:
+                raise AccountingError(
+                    "Integrity policy already exists; missing anchor cannot be regenerated"
+                )
+            # Load and verify ledger records under current (legacy) state.
+            recs = self.load()
+            from cortexroute.research.harness.integrity import (
+                LedgerIntegrityAnchor,
+                LedgerIntegrityPolicy,
+                compute_ledger_head,
+            )
+
+            head = compute_ledger_head(recs, ledger_path=self.path)
+            now = recs[-1].created_at_utc if recs else datetime.now(UTC)
+            anchor = LedgerIntegrityAnchor.build(
+                anchor_id="anchor-000001",
+                experiment_id=binding.experiment_id,
+                ledger_path_ref=str(self.path),
+                policy_binding_checksum=binding.checksum_sha256,
+                ledger_sha256=head.ledger_sha256,
+                record_count=head.record_count,
+                last_seq=head.last_seq,
+                last_record_checksum=head.last_record_checksum,
+                last_transaction_id=head.last_transaction_id,
+                anchor_seq=1,
+                previous_anchor_checksum=None,
+                created_at_utc=now,
+                trust_mode=integrity_mode,
+            )
+            integrity_policy = LedgerIntegrityPolicy.build(
+                experiment_id=binding.experiment_id,
+                ledger_path_ref=str(self.path),
+                anchor_path_ref=str(anchor_path),
+                integrity_mode=integrity_mode,
+                created_at_utc=now,
+            )
+            # Persist anchor first? No - bind policy and anchor together as explicit init.
+            # Write anchor, then integrity policy. If interrupted, recovery must fail closed.
+            self.anchor_path = anchor_path
+            self.integrity_mode = integrity_mode
+            store = self.anchor_store
+            if store is None:
+                raise AccountingError("Missing anchor store")
+            store.save(anchor)
+            atomic_write_json_safe(
+                self.integrity_policy_path,
+                integrity_policy.model_dump(mode="json"),
+                overwrite=False,
+            )
+            self.integrity_policy = integrity_policy
+            self._integrity_policy_loaded = True
+            # verify
+            self._verify_anchor_for_records(recs)
+            return integrity_policy
 
     def is_initialized(self) -> bool:
         return self.policy_binding_path.exists()
@@ -437,6 +633,13 @@ class AccountingLedger:
                     raise AccountingError(f"Invalid ledger record at line {i}: {exc}") from exc
                 records.append(rec)
         self._validate_sequence(records)
+        if not self._integrity_policy_loaded:
+            try:
+                self.load_integrity_policy()
+            except AccountingError:
+                raise
+        if self._require_anchor():
+            self._verify_anchor_for_records(records)
         return records
 
     def _validate_sequence(self, records: list[AccountingRecord]) -> None:
@@ -589,6 +792,19 @@ class AccountingLedger:
     def append(self, record: AccountingRecord) -> None:
         self.append_checked(record, limits=None)
 
+    def _append_validated_under_lock(
+        self,
+        recs: list[AccountingRecord],
+        record: AccountingRecord,
+        *,
+        limits: AccountingLimits | None,
+    ) -> None:
+        self._validate_append(recs, record, limits=limits)
+        self._verify_anchor_for_records(recs)
+        append_jsonl_safe(self.path, record.model_dump(mode="json"))
+        recs2 = [*recs, record]
+        self._advance_anchor(recs2)
+
     def append_checked(
         self, record: AccountingRecord, *, limits: AccountingLimits | None = None
     ) -> None:
@@ -618,5 +834,4 @@ class AccountingLedger:
                 and record.experiment_id != self.bound_experiment_id
             ):
                 raise AccountingError("Record experiment_id does not match ledger experiment")
-            self._validate_append(recs, record, limits=effective_limits)
-            append_jsonl_safe(self.path, record.model_dump(mode="json"))
+            self._append_validated_under_lock(recs, record, limits=effective_limits)

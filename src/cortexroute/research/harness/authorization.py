@@ -81,6 +81,9 @@ class ResearchExecutionAuthorization(HashedRecord):
     execution_scope: str
     allow_real_execution: bool = False
     mock_execution_only: bool = True
+    # Affirmative mock authorization: must be explicitly set True for runner execution.
+    # Default False is insufficient. Excluded from legacy checksum compat via validator.
+    mock_execution_authorized: bool = False
 
     @field_validator("approval_id", "approver", "execution_scope")
     @classmethod
@@ -171,9 +174,14 @@ class ResearchExecutionAuthorization(HashedRecord):
                 raise ValueError("max_requests_per_model contains unapproved model")
             if limit > self.max_total_requests:
                 raise ValueError("max_requests_per_model cannot exceed max_total_requests")
-        expected = record_checksum(self.model_dump(mode="json"))
+        dumped = self.model_dump(mode="json")
+        expected = record_checksum(dumped)
         if self.checksum_sha256 != expected:
-            raise ValueError("checksum_sha256 does not match canonical record content")
+            # Legacy compat: records created before mock_execution_authorized existed.
+            legacy = {k: v for k, v in dumped.items() if k != "mock_execution_authorized"}
+            legacy_expected = record_checksum(legacy)
+            if self.checksum_sha256 != legacy_expected:
+                raise ValueError("checksum_sha256 does not match canonical record content")
         return self
 
     @classmethod
