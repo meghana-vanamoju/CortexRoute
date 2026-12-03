@@ -311,6 +311,15 @@ def load_and_validate_bound_inputs(
         report = DatasetValidationReport.model_validate(payload)
         if report.status != "pass":
             raise ManifestBindingError("Bound validation report status is not pass")
+        checksums = report.input_checksums or {}
+        q_keys = ("query_dataset_sha256", "query_sha256", "queries_sha256")
+        a_keys = ("annotation_dataset_sha256", "annotation_sha256", "annotations_sha256")
+        for k in q_keys:
+            if k in checksums and checksums[k] != q_file_sha:
+                raise ManifestBindingError("Validation report query checksum mismatch")
+        for k in a_keys:
+            if k in checksums and checksums[k] != a_file_sha:
+                raise ManifestBindingError("Validation report annotation checksum mismatch")
 
     reviews: tuple[dict[str, Any], ...] = ()
     reviews_sha: str | None = None

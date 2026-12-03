@@ -64,6 +64,16 @@ class AccountingLimits:
             self, "max_requests_per_model", deep_freeze(dict(self.max_requests_per_model))
         )
 
+    @classmethod
+    def from_authorization(cls, authorization: Any) -> AccountingLimits:
+        return cls(
+            max_total_requests=authorization.max_total_requests,
+            max_requests_per_model=dict(authorization.max_requests_per_model),
+            per_request_cost_ceiling_usd=Decimal(authorization.per_request_cost_ceiling_usd),
+            aggregate_cost_ceiling_usd=Decimal(authorization.aggregate_cost_ceiling_usd),
+            max_warmup_requests=authorization.approved_warmup_requests,
+        )
+
 
 LEGAL_TRANSITIONS: dict[AttemptReservationState, set[AttemptReservationState]] = {
     AttemptReservationState.RESERVED: {
@@ -201,6 +211,20 @@ class AccountingRecord(HashedRecord):
 class AccountingLedger:
     path: Path
     lock_path: Path | None = None
+    bound_experiment_id: str | None = None
+    bound_limits: AccountingLimits | None = None
+    _limits_bound: bool = False
+
+    def bind(self, *, experiment_id: str, limits: AccountingLimits) -> None:
+        if self._limits_bound:
+            if self.bound_experiment_id != experiment_id or self.bound_limits != limits:
+                raise AccountingError(
+                    "Accounting ledger already bound to different experiment/limits"
+                )
+            return
+        self.bound_experiment_id = experiment_id
+        self.bound_limits = limits
+        self._limits_bound = True
 
     def _lock(self) -> AbstractContextManager[dict[str, Any] | None]:
         lock = self.lock_path or self.path.with_name(self.path.name + ".lock")
@@ -232,6 +256,7 @@ class AccountingLedger:
     def _validate_sequence(self, records: list[AccountingRecord]) -> None:
         seen_seq: set[int] = set()
         seen_tx: set[str] = set()
+        reservation_obs: dict[str, str] = {}
         last = 0
         for rec in records:
             if rec.seq in seen_seq:
@@ -240,6 +265,12 @@ class AccountingLedger:
                 raise AccountingError(f"Duplicate transaction id: {rec.transaction_id}")
             if rec.seq != last + 1:
                 raise AccountingError("Non-monotonic or gapped sequence")
+            prior_obs = reservation_obs.get(rec.reservation_id)
+            if prior_obs is not None and prior_obs != rec.observation_key:
+                raise AccountingError(
+                    f"Duplicate reservation_id across observations: {rec.reservation_id}"
+                )
+            reservation_obs[rec.reservation_id] = rec.observation_key
             seen_seq.add(rec.seq)
             seen_tx.add(rec.transaction_id)
             last = rec.seq
@@ -376,6 +407,28 @@ class AccountingLedger:
         self, record: AccountingRecord, *, limits: AccountingLimits | None = None
     ) -> None:
         with self._lock():
+            if (
+                self.bound_experiment_id is not None
+                and record.experiment_id != self.bound_experiment_id
+            ):
+                raise AccountingError("Record experiment_id does not match bound ledger experiment")
+            effective_limits = limits
+            if self._limits_bound:
+                if self.bound_limits is None:
+                    raise AccountingError("Ledger bound limits missing")
+                if limits is not None and limits != self.bound_limits:
+                    raise AccountingError(
+                        "Accounting limits do not match bound authorization limits"
+                    )
+                effective_limits = self.bound_limits
             recs = self.load()
-            self._validate_append(recs, record, limits=limits)
+            if self.bound_experiment_id is None and recs:
+                # bind to existing ledger experiment to prevent cross-experiment mixing
+                self.bound_experiment_id = recs[0].experiment_id
+            if (
+                self.bound_experiment_id is not None
+                and record.experiment_id != self.bound_experiment_id
+            ):
+                raise AccountingError("Record experiment_id does not match ledger experiment")
+            self._validate_append(recs, record, limits=effective_limits)
             append_jsonl_safe(self.path, record.model_dump(mode="json"))
