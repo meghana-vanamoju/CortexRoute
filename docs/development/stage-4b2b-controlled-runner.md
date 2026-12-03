@@ -90,3 +90,13 @@ stateDiagram-v2
 - Preflight/CLI rejection matrices incomplete.
 
 Mock-only development does not resolve these blockers.
+
+## Implementation completion (current)
+
+- Added explicit `mock_execution_only` authorization field (default true) and runner enforcement; real-execution authorizations rejected.
+- Strengthened adapter restrictions: rejects real provider names/modules, requires mock/sim/fake/deterministic/stub class/name/module.
+- Added dispatch-time revalidation tests (expired auth, modified bound inputs) and conservative stop behavior.
+- Added synthetic outcome coverage (timeout, rate limit, provider error, invalid response, empty response, cancellation, missing usage, unknown synthetic cost).
+- Added failure-injection/restart tests for reservation/intent/evidence/accounting failures, cancellation during invocation, missing/corrupted ledger, policy mismatch, exhaustion, and rerun no-repeat.
+- Added multi-model/multi-query/multi-repetition end-to-end mock workflow with rerun and artifact verification.
+- Runner coverage: 92% branch-inclusive for `authorized_runner.py`.
