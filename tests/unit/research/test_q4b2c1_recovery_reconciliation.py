@@ -1523,3 +1523,103 @@ def test_wp6_cli_validate_and_apply_success(tmp_path: Path):
     assert a.returncode == 0, a.stdout + a.stderr
     recs = c["ledger"].load()
     assert recs[-1].to_state == AttemptReservationState.FAILED
+
+
+def test_wp6d_conflicting_decisions_independent_process(tmp_path: Path):
+    import multiprocessing as mp
+
+    ctx = mp.get_context("spawn")
+    c = _ctx(tmp_path)
+    _append_reserved(c)
+    rec_u = AccountingRecord.build(
+        seq=2,
+        transaction_id="tx-u1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        query_id="q1",
+        model_key="ollama/llama3.2:latest",
+        repetition=1,
+        is_warmup=False,
+        is_evaluation=True,
+        from_state=AttemptReservationState.RESERVED,
+        to_state=AttemptReservationState.UNCERTAIN,
+        reserved_cost_usd="0.000000",
+        cost_known=False,
+        note="uncertain",
+        created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    d1 = ReconciliationDecision.build(
+        decision_id="d1",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="failed",
+        supporting_evidence_refs=(),
+        operator_id="op1",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    d2 = ReconciliationDecision.build(
+        decision_id="d2",
+        experiment_id=c["m"].experiment_id,
+        reservation_id="res-1",
+        observation_key="obskey1",
+        expected_current_state=AttemptReservationState.UNCERTAIN,
+        target_state=AttemptReservationState.FAILED,
+        accounting_policy_identity=c["policy"].checksum_sha256,
+        ledger_path_ref=str(c["ledger_path"]),
+        ledger_checksum=_ledger_checksum(c["ledger"]),
+        evidence_checksums={},
+        reconciliation_reason="failed-other",
+        supporting_evidence_refs=(),
+        operator_id="op2",
+        operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
+        decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    policy_json = json.dumps(c["policy"].model_dump(mode="json"))
+    start_evt = ctx.Event()
+    q = ctx.Queue()
+    p1 = ctx.Process(
+        target=_reconcile_worker,
+        args=(
+            str(c["ledger_path"]),
+            policy_json,
+            json.dumps(d1.model_dump(mode="json")),
+            str(c["root"]),
+            start_evt,
+            q,
+        ),
+    )
+    p2 = ctx.Process(
+        target=_reconcile_worker,
+        args=(
+            str(c["ledger_path"]),
+            policy_json,
+            json.dumps(d2.model_dump(mode="json")),
+            str(c["root"]),
+            start_evt,
+            q,
+        ),
+    )
+    p1.start()
+    p2.start()
+    start_evt.set()
+    p1.join(30)
+    p2.join(30)
+    results = [q.get(timeout=10) for _ in range(2)]
+    oks = [r for r in results if r[0] == "ok"]
+    errs = [r for r in results if r[0] == "err"]
+    assert len(oks) == 1
+    assert len(errs) == 1
+    recs = c["ledger"].load()
+    recon = [r for r in recs if r.transaction_id.startswith("recon-")]
+    assert len(recon) == 1
+    assert recon[0].to_state == AttemptReservationState.FAILED
