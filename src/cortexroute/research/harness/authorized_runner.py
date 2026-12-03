@@ -31,6 +31,7 @@ from cortexroute.research.harness.manifest_binding import (
     load_and_validate_bound_inputs,
 )
 from cortexroute.research.harness.preflight import run_offline_preflight
+from cortexroute.research.harness.recovery import RecoveryInspector
 from cortexroute.research.harness.resume import observation_key
 from cortexroute.research.ids import sha256_hex
 from cortexroute.research.schemas.common import (
@@ -341,9 +342,22 @@ class AuthorizedResearchRunner:
     def _append(self, rec: AccountingRecord, policy: AccountingPolicyBinding) -> None:
         self.ledger.append_checked(rec, limits=policy.to_limits())
 
+    def _recovery_check(self, policy: AccountingPolicyBinding) -> None:
+        report = RecoveryInspector(
+            ledger_path=self.ledger_path,
+            evidence_root=self.evidence_root,
+            expected_policy=policy,
+            experiment_id=self.manifest.experiment_id,
+        ).inspect()
+        if report.blocked:
+            codes = [f.code for f in report.findings]
+            codes += [f.code for a in report.attempts for f in a.findings if a.blocked]
+            raise AuthorizedRunnerError(f"Recovery blocked: {sorted(set(codes))[:10]}")
+
     def run(self) -> RunnerSummary:
         self._preflight()
         _snap, policy = self._load_and_validate_context()
+        self._recovery_check(policy)
         schedule = self.build_schedule()
         observations: list[ExecutionObservation] = []
         completed = failed = uncertain = 0
