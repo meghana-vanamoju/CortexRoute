@@ -1,0 +1,75 @@
+"""Closed provider selection for controlled empirical execution.
+
+No arbitrary executable adapter injection, no arbitrary URLs, no unsupported endpoints.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from cortexroute.domain import ProviderName
+from cortexroute.research.harness.readiness import (
+    DEFERRED_REAL_MODELS,
+    INITIAL_REAL_ARCHITECTURE_ALLOWLIST,
+    OLLAMA_LLAMA32_ENDPOINT,
+    OLLAMA_LLAMA32_MODEL_KEY,
+    ReadinessClass,
+    assess_provider_readiness,
+)
+from cortexroute.research.harness.real_authorization import RealProviderModelPin
+
+
+class RealProviderSelectionError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class AllowedRealProvider:
+    provider: ProviderName
+    model_key: str
+    provider_model_id: str
+    allowed_endpoint: str
+
+
+ALLOWED_REAL_PROVIDERS: dict[str, AllowedRealProvider] = {
+    OLLAMA_LLAMA32_MODEL_KEY: AllowedRealProvider(
+        provider=ProviderName.OLLAMA,
+        model_key=OLLAMA_LLAMA32_MODEL_KEY,
+        provider_model_id="llama3.2:latest",
+        allowed_endpoint=OLLAMA_LLAMA32_ENDPOINT,
+    )
+}
+
+
+def validate_real_provider_pin(pin: RealProviderModelPin) -> AllowedRealProvider:
+    assessment = assess_provider_readiness(provider=pin.provider, model_key=pin.model_key)
+    if pin.model_key in DEFERRED_REAL_MODELS:
+        raise RealProviderSelectionError(
+            f"Deferred/blocked model: {pin.model_key} ({assessment.readiness.value})"
+        )
+    if pin.model_key not in INITIAL_REAL_ARCHITECTURE_ALLOWLIST:
+        raise RealProviderSelectionError(
+            f"Model not in initial real architecture allowlist: {pin.model_key}"
+        )
+    allowed = ALLOWED_REAL_PROVIDERS.get(pin.model_key)
+    if allowed is None:
+        raise RealProviderSelectionError(f"Unsupported provider/model: {pin.model_key}")
+    if pin.provider != allowed.provider:
+        raise RealProviderSelectionError("Provider mismatch")
+    if pin.provider_model_id != allowed.provider_model_id:
+        raise RealProviderSelectionError("Provider model id mismatch")
+    if pin.endpoint != allowed.allowed_endpoint:
+        raise RealProviderSelectionError("Endpoint not allowed")
+    if not pin.model_digest or not pin.model_digest.strip():
+        raise RealProviderSelectionError("Missing model digest")
+    if assessment.readiness in {
+        ReadinessClass.FINANCIAL_BOUND_UNRESOLVED,
+        ReadinessClass.HARDWARE_RESOURCE_DEFERRED,
+        ReadinessClass.PROVIDER_AVAILABILITY_DEFERRED,
+    }:
+        raise RealProviderSelectionError(
+            f"Provider/model not dispatch-eligible: {assessment.reason}"
+        )
+    # Offline implementation ready allowed for architecture testing only; not operationally eligible
+    # separate authorization/prerequisites required; normal runtime dispatch hard-disabled.
+    return allowed
