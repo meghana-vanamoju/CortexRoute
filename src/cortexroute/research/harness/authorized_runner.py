@@ -152,7 +152,10 @@ class AuthorizedResearchRunner:
         self.clock = clock or (lambda: datetime.now(UTC))
         self._now_utc = now_utc
         self.cancel_check = cancel_check or (lambda: False)
-        self.ledger = AccountingLedger(ledger_path, anchor_path=anchor_path)
+        strict_integrity = anchor_path is not None
+        self.ledger = AccountingLedger(
+            ledger_path, anchor_path=anchor_path, strict_integrity=strict_integrity
+        )
         self._validated = False
         self._snapshot: ValidatedInputSnapshot | None = None
 
@@ -213,6 +216,8 @@ class AuthorizedResearchRunner:
             expected_accounting_policy=AccountingPolicyBinding.from_authorization(
                 manifest=self.manifest, binding=self.binding, authorization=self.authorization
             ),
+            anchor_path=self.anchor_path,
+            strict_integrity=self.anchor_path is not None,
         )
         if not result.ok:
             raise AuthorizedRunnerError(f"Preflight failed: {[i.code for i in result.issues]}")

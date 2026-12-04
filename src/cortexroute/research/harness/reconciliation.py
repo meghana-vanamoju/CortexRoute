@@ -24,7 +24,7 @@ from cortexroute.research.schemas.common import (
     HashedRecord,
     SchemaVersion,
 )
-from cortexroute.research.storage import append_jsonl_safe
+from cortexroute.research.storage import append_jsonl_safe, read_verified_bytes
 
 
 class ReconciliationError(ValueError):
@@ -94,13 +94,13 @@ class ReconciliationLog:
         if not self.path.exists():
             return []
         out: list[ReconciliationDecision] = []
-        with self.path.open("r", encoding="utf-8") as f:
-            for line in f:
-                text = line.strip()
-                if not text:
-                    continue
-                payload = json.loads(text)
-                out.append(ReconciliationDecision.model_validate(payload))
+        raw = read_verified_bytes(self.path).decode("utf-8")
+        for line in raw.splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            payload = json.loads(text)
+            out.append(ReconciliationDecision.model_validate(payload))
         return out
 
 
@@ -126,7 +126,10 @@ def _verify_evidence_ref(
         raise ReconciliationError(f"Unsafe evidence ref: {ref}") from exc
     if not p.exists():
         raise ReconciliationError(f"Missing required evidence: {ref}")
-    data = p.read_bytes()
+    try:
+        data = read_verified_bytes(p)
+    except Exception as exc:
+        raise ReconciliationError(f"Unable to read evidence: {ref}") from exc
     import hashlib
 
     actual = hashlib.sha256(data).hexdigest()

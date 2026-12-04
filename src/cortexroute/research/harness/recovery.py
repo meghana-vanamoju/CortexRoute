@@ -21,7 +21,11 @@ from cortexroute.research.harness.accounting import (
 )
 from cortexroute.research.ids import sha256_hex
 from cortexroute.research.schemas.common import AttemptReservationState
-from cortexroute.research.storage import EvidenceStorageError, ensure_safe_child_path
+from cortexroute.research.storage import (
+    EvidenceStorageError,
+    ensure_safe_child_path,
+    read_verified_bytes,
+)
 
 
 class RecoveryClassification(StrEnum):
@@ -120,8 +124,8 @@ def _safe_evidence_read(
     if not p.exists():
         return p, None, None
     try:
-        data = p.read_bytes()
-    except OSError as exc:
+        data = read_verified_bytes(p)
+    except Exception as exc:  # noqa: BLE001
         return (
             p,
             None,
@@ -334,17 +338,20 @@ class RecoveryInspector:
                     ledger._integrity_policy_loaded = True
                     records = []
                     if ledger.path.exists():
-                        with ledger.path.open("r", encoding="utf-8") as f:
-                            for _i, line in enumerate(f, start=1):
-                                text = line.strip()
-                                if not text:
-                                    continue
-                                try:
-                                    payload = json.loads(text)
-                                    records.append(AccountingRecord.model_validate(payload))
-                                except Exception:  # noqa: BLE001
-                                    records = []
-                                    break
+                        try:
+                            raw = read_verified_bytes(ledger.path).decode("utf-8")
+                        except Exception:  # noqa: BLE001
+                            raw = ""
+                        for _i, line in enumerate(raw.splitlines(), start=1):
+                            text = line.strip()
+                            if not text:
+                                continue
+                            try:
+                                payload = json.loads(text)
+                                records.append(AccountingRecord.model_validate(payload))
+                            except Exception:  # noqa: BLE001
+                                records = []
+                                break
                     ledger.integrity_mode = saved_mode
                 except Exception:  # noqa: BLE001
                     records = []

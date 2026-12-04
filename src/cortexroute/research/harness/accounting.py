@@ -33,6 +33,7 @@ from cortexroute.research.storage import (
     append_jsonl_safe,
     atomic_write_json_safe,
     atomic_write_text_safe,
+    read_verified_bytes,
 )
 
 USD_QUANT = Decimal("0.000001")
@@ -317,6 +318,7 @@ class AccountingLedger:
     integrity_mode: str = "legacy_unanchored"  # legacy_unanchored|local_external_limited|independently_protected_attested  # noqa: E501
     integrity_policy: Any = None
     _integrity_policy_loaded: bool = False
+    strict_integrity: bool = False
 
     @property
     def policy_binding_path(self) -> Path:
@@ -353,11 +355,17 @@ class AccountingLedger:
         if not p.exists():
             self.integrity_policy = None
             self._integrity_policy_loaded = True
+            if self.strict_integrity:
+                raise AccountingError("Missing integrity policy for strict anchored execution")
+            if self.anchor_path is not None and Path(self.anchor_path).exists():
+                raise AccountingError(
+                    "Integrity policy missing while anchor exists; cannot silently downgrade"
+                )
             return None
         try:
             from cortexroute.research.harness.integrity import LedgerIntegrityPolicy
 
-            payload = json.loads(p.read_text(encoding="utf-8"))
+            payload = json.loads(read_verified_bytes(p).decode("utf-8"))
             policy = LedgerIntegrityPolicy.model_validate(payload)
         except Exception as exc:
             raise AccountingError(f"Invalid ledger integrity policy: {exc}") from exc
@@ -382,7 +390,7 @@ class AccountingLedger:
             self.load_integrity_policy()
             return None
         try:
-            payload = json.loads(p.read_text(encoding="utf-8"))
+            payload = json.loads(read_verified_bytes(p).decode("utf-8"))
             binding = AccountingPolicyBinding.model_validate(payload)
         except Exception as exc:
             raise AccountingError(f"Invalid accounting policy binding: {exc}") from exc
@@ -630,20 +638,25 @@ class AccountingLedger:
                 raise AccountingError("Missing initialized ledger")
             return []
         records: list[AccountingRecord] = []
-        with self.path.open("r", encoding="utf-8") as f:
-            for i, line in enumerate(f, start=1):
-                text = line.strip()
-                if not text:
-                    continue
-                try:
-                    payload = json.loads(text)
-                except json.JSONDecodeError as exc:
-                    raise AccountingError(f"Corrupted ledger line {i}") from exc
-                try:
-                    rec = AccountingRecord.model_validate(payload)
-                except Exception as exc:
-                    raise AccountingError(f"Invalid ledger record at line {i}: {exc}") from exc
-                records.append(rec)
+        try:
+            raw = read_verified_bytes(self.path).decode("utf-8")
+        except AccountingError:
+            raise
+        except Exception as exc:
+            raise AccountingError(f"Unable to read ledger: {exc}") from exc
+        for i, line in enumerate(raw.splitlines(), start=1):
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                payload = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise AccountingError(f"Corrupted ledger line {i}") from exc
+            try:
+                rec = AccountingRecord.model_validate(payload)
+            except Exception as exc:
+                raise AccountingError(f"Invalid ledger record at line {i}: {exc}") from exc
+            records.append(rec)
         self._validate_sequence(records)
         if not self._integrity_policy_loaded:
             try:

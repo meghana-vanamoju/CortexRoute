@@ -133,6 +133,8 @@ def run_offline_preflight(
     strict_empirical: bool = False,
     ledger_path: Path | None = None,
     expected_accounting_policy: AccountingPolicyBinding | None = None,
+    anchor_path: Path | None = None,
+    strict_integrity: bool = False,
 ) -> OfflinePreflightResult:
     now = now_utc or datetime.now(UTC)
     issues: list[PreflightIssue] = []
@@ -341,7 +343,23 @@ def run_offline_preflight(
     # Accounting / ledger readiness (offline only)
     if ledger_path is not None:
         try:
-            ledger = AccountingLedger(Path(ledger_path))
+            lp = Path(ledger_path)
+            ap = Path(anchor_path) if anchor_path is not None else None
+            if ap is None:
+                # Try conventional anchor path from integrity policy.
+                ip = lp.with_name(lp.name + ".integrity.json")
+                if ip.exists():
+                    try:
+                        import json as _json
+
+                        ip_payload = _json.loads(ip.read_text(encoding="utf-8"))
+                        ap_ref = ip_payload.get("anchor_path_ref")
+                        if isinstance(ap_ref, str) and ap_ref:
+                            ap = Path(ap_ref)
+                    except Exception:  # noqa: BLE001
+                        pass
+            strict = bool(strict_integrity) or ap is not None
+            ledger = AccountingLedger(lp, anchor_path=ap, strict_integrity=strict)
             if expected_accounting_policy is not None:
                 ledger.require_authorized_binding(expected_accounting_policy)
             elif ledger.policy_binding_path.exists():
@@ -360,6 +378,22 @@ def run_offline_preflight(
                                 "Accounting policy binding mismatch",
                             )
                         )
+            # Strict preflight: reject missing required integrity/anchor/policy metadata.
+            if strict:
+                if not ledger.policy_binding_path.exists():
+                    issues.append(
+                        _issue(
+                            "error",
+                            "accounting_policy_missing",
+                            "Missing accounting policy binding",
+                        )
+                    )
+                if not ledger.integrity_policy_path.exists():
+                    issues.append(
+                        _issue("error", "integrity_policy_missing", "Missing integrity policy")
+                    )
+                if ap is None or not Path(ap).exists():
+                    issues.append(_issue("error", "anchor_missing", "Missing required anchor"))
             recs = ledger.load()
             summary = ledger.summary(recs)
             if summary.total_requests >= manifest.limits.max_requests:

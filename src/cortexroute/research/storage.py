@@ -199,31 +199,179 @@ def _safe_tmp_path(target: Path) -> Path:
 
 
 def _open_verified_dir_fd(path: Path, *, mode: int = 0o700) -> int:
+    """Open a directory by component-by-component dirfd-relative traversal."""
     _require_posix_hardened()
-    flags = os.O_RDONLY
-    if hasattr(os, "O_DIRECTORY"):
-        flags |= os.O_DIRECTORY
+    p = Path(path)
+    if not p.is_absolute():
+        raise EvidenceStorageError("Directory path must be absolute")
+    flags = os.O_RDONLY | os.O_DIRECTORY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags)
+    # Walk from filesystem root to avoid pathname reopen on the target.
+    cur_fd = os.open("/", flags)
+    try:
+        st = os.fstat(cur_fd)
+        if not stat.S_ISDIR(st.st_mode):
+            raise EvidenceStorageError("Filesystem root is not a directory")
+        parts = [part for part in p.parts if part not in {p.anchor, "/"}]
+        for i, part in enumerate(parts):
+            if part in {".", ".."}:
+                raise EvidenceStorageError("Invalid directory traversal component")
+            next_fd = os.open(part, flags, dir_fd=cur_fd)
+            try:
+                nst = os.fstat(next_fd)
+                if not stat.S_ISDIR(nst.st_mode) or stat.S_ISLNK(nst.st_mode):
+                    raise EvidenceStorageError(f"Not a directory: {path}")
+                # Only enforce owner/perm on final target directory to avoid
+                # false positives on system ancestors like /tmp.
+                if i == len(parts) - 1:
+                    if hasattr(os, "getuid") and nst.st_uid != os.getuid():
+                        raise EvidenceStorageError(f"Directory has unexpected owner: {path}")
+                    if stat.S_IMODE(nst.st_mode) & 0o077:
+                        try:
+                            os.fchmod(next_fd, mode)
+                            nst = os.fstat(next_fd)
+                        except OSError as exc:
+                            raise EvidenceStorageError(
+                                f"Directory permissions unsafe: {path}"
+                            ) from exc
+                        if stat.S_IMODE(nst.st_mode) & 0o077:
+                            raise EvidenceStorageError(f"Directory permissions unsafe: {path}")
+            except Exception:
+                os.close(next_fd)
+                raise
+            os.close(cur_fd)
+            cur_fd = next_fd
+        st = os.fstat(cur_fd)
+        if not stat.S_ISDIR(st.st_mode):
+            raise EvidenceStorageError(f"Not a directory: {path}")
+        # For root path (no parts), enforce owner/perm on final fd.
+        if not parts:
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                raise EvidenceStorageError(f"Directory has unexpected owner: {path}")
+            if stat.S_IMODE(st.st_mode) & 0o077:
+                try:
+                    os.fchmod(cur_fd, mode)
+                    st = os.fstat(cur_fd)
+                except OSError as exc:
+                    raise EvidenceStorageError(f"Directory permissions unsafe: {path}") from exc
+                if stat.S_IMODE(st.st_mode) & 0o077:
+                    raise EvidenceStorageError(f"Directory permissions unsafe: {path}")
+        return cur_fd
+    except Exception:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _open_dir_nofollow(parent_fd: int, name: str, *, mode: int = 0o700) -> int:
+    """Open a directory component relative to a trusted parent dir fd."""
+    _require_posix_hardened()
+    if not isinstance(name, str) or not name or name in {".", ".."} or "/" in name or "\\" in name:
+        raise EvidenceStorageError("Invalid directory component")
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(name, flags, dir_fd=parent_fd)
     try:
         st = os.fstat(fd)
         if not stat.S_ISDIR(st.st_mode):
-            raise EvidenceStorageError(f"Not a directory: {path}")
+            raise EvidenceStorageError(f"Not a directory component: {name}")
+        if stat.S_ISLNK(st.st_mode):
+            raise EvidenceStorageError(f"Symlinked directory component: {name}")
         if hasattr(os, "getuid") and st.st_uid != os.getuid():
-            raise EvidenceStorageError(f"Directory has unexpected owner: {path}")
+            raise EvidenceStorageError(f"Directory has unexpected owner: {name}")
         if stat.S_IMODE(st.st_mode) & 0o077:
-            try:
-                os.fchmod(fd, mode)
-                st = os.fstat(fd)
-            except OSError as exc:
-                raise EvidenceStorageError(f"Directory permissions unsafe: {path}") from exc
-        if stat.S_IMODE(st.st_mode) & 0o077:
-            raise EvidenceStorageError(f"Directory permissions unsafe: {path}")
+            raise EvidenceStorageError(f"Directory permissions unsafe: {name}")
         return fd
     except Exception:
         os.close(fd)
         raise
+
+
+def _open_verified_dir_path(root: Path, rel_parts: tuple[str, ...], *, mode: int = 0o700) -> int:
+    """Walk from a verified root directory to a child directory, component by component."""
+    root_fd = _open_verified_dir_fd(root, mode=mode)
+    cur_fd = root_fd
+    try:
+        for part in rel_parts:
+            next_fd = _open_dir_nofollow(cur_fd, part, mode=mode)
+            if cur_fd != root_fd:
+                os.close(cur_fd)
+            cur_fd = next_fd
+        return cur_fd
+    except Exception:
+        if cur_fd != root_fd:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+        try:
+            os.close(root_fd)
+        except OSError:
+            pass
+        raise
+
+
+def read_verified_bytes(path: Path, *, expected_root: Path | None = None) -> bytes:
+    """Read a regular file through verified dir-fd relative traversal.
+
+    Rejects symlinks, hard links, non-regular files, owner mismatch, and
+    unsafe permissions. This is intended for critical ledger/anchor/evidence reads.
+    """
+    _require_posix_hardened()
+    p = Path(path)
+    if expected_root is not None:
+        p = ensure_safe_child_path(
+            expected_root, p.relative_to(expected_root) if p.is_absolute() else p
+        )
+    if not p.is_absolute():
+        raise EvidenceStorageError("Critical reads require an absolute path")
+    _reject_symlink_path(p.parent)
+    _validate_dir_stat(p.parent, mode=0o700)
+    dir_fd = _open_verified_dir_fd(p.parent)
+    fd = -1
+    try:
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(p.name, flags, dir_fd=dir_fd)
+        except OSError as exc:
+            raise EvidenceStorageError(f"Unable to open file for verified read: {p}") from exc
+        _verify_fd_path(fd, p)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise EvidenceStorageError(f"Not a regular file: {p}")
+        if st.st_nlink > 1:
+            raise EvidenceStorageError(f"Refusing to read hard-linked file: {p}")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise EvidenceStorageError(f"File has unexpected owner: {p}")
+        if stat.S_IMODE(st.st_mode) & 0o002:
+            raise EvidenceStorageError(f"File permissions are unsafe: {p}")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = b"".join(chunks)
+        st2 = os.lstat(p)
+        if not stat.S_ISREG(st2.st_mode) or st2.st_nlink > 1:
+            raise EvidenceStorageError(f"File identity changed during read: {p}")
+        return data
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.close(dir_fd)
+        except OSError:
+            pass
 
 
 def _open_parent_dir(path: Path) -> int:
@@ -346,7 +494,7 @@ def _write_fd_atomically(
             raise EvidenceStorageError(
                 f"Artifact published but directory fsync failed; durability uncertain: {path}"
             ) from exc
-    except Exception:
+    except Exception as exc:
         if fd != -1:
             try:
                 os.close(fd)
@@ -357,7 +505,11 @@ def _write_fd_atomically(
                 os.unlink(tmp_name, dir_fd=dir_fd)
             except OSError:
                 pass
-        raise
+        if isinstance(exc, EvidenceStorageError):
+            raise
+        if isinstance(exc, OSError):
+            raise
+        raise EvidenceStorageError(f"Atomic write failed: {path}") from exc
     finally:
         try:
             os.close(dir_fd)

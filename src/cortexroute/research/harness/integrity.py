@@ -23,7 +23,7 @@ from cortexroute.research.schemas.common import (
     bounded_text,
     utc_datetime,
 )
-from cortexroute.research.storage import atomic_write_json_safe
+from cortexroute.research.storage import atomic_write_json_safe, read_verified_bytes
 
 
 class IntegrityTrustMode(StrEnum):
@@ -63,11 +63,17 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_file(path: Path) -> str:
+    """Legacy pathname-based hash; prefer sha256_file_verified for critical paths."""
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def sha256_file_verified(path: Path) -> str:
+    data = read_verified_bytes(Path(path))
+    return sha256_bytes(data)
 
 
 class LedgerIntegrityAnchor(HashedRecord):
@@ -171,7 +177,7 @@ class IntegrityAnchorError(ValueError):
 
 def compute_ledger_head(records: list[Any], *, ledger_path: Path) -> LedgerHead:
     if ledger_path.exists():
-        ledger_sha256 = sha256_file(ledger_path)
+        ledger_sha256 = sha256_file_verified(ledger_path)
     else:
         ledger_sha256 = sha256_bytes(b"")
     if not records:
@@ -200,7 +206,7 @@ class IntegrityAnchorStore:
         if not self.path.exists():
             return None
         try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
+            payload = json.loads(read_verified_bytes(self.path).decode("utf-8"))
         except Exception as exc:
             raise IntegrityAnchorError(f"Corrupted anchor: {exc}") from exc
         try:

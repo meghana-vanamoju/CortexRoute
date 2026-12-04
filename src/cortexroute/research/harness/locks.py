@@ -18,10 +18,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cortexroute.research.storage import _reject_symlink_path
+from cortexroute.research.storage import _open_verified_dir_fd, _reject_symlink_path
 
 DEFAULT_RESEARCH_LOCK_PATH = Path("/tmp/opencode/cortexroute-research.lock")
 DEFAULT_LOCAL_INFERENCE_LOCK_PATH = Path("/tmp/opencode/cortexroute-verification.lock")
+
+_HELD_LOCKS: set[tuple[int, int]] = set()
 
 
 class ResearchLockError(RuntimeError):
@@ -153,6 +155,7 @@ def advisory_lock(
     lock_mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
     fd = -1
     st_after: os.stat_result | None = None
+    lock_key: tuple[int, int] | None = None
     try:
         while True:
             if fd != -1:
@@ -162,12 +165,26 @@ def advisory_lock(
                     pass
                 fd = -1
                 acquired = False
+            parent_fd = -1
             try:
-                fd = os.open(path, flags, 0o600)
-            except IsADirectoryError as exc:
-                raise ResearchLockError(f"Lock path is not a regular file: {path}") from exc
-            except OSError as exc:
-                raise ResearchLockError(f"Unable to open lock path {path}: {exc}") from exc
+                try:
+                    parent_fd = _open_verified_dir_fd(path.parent)
+                except Exception as exc:
+                    raise ResearchLockError(
+                        f"Unable to verify lock parent: {path.parent}: {exc}"
+                    ) from exc
+                try:
+                    fd = os.open(path.name, flags, 0o600, dir_fd=parent_fd)
+                except IsADirectoryError as exc:
+                    raise ResearchLockError(f"Lock path is not a regular file: {path}") from exc
+                except OSError as exc:
+                    raise ResearchLockError(f"Unable to open lock path {path}: {exc}") from exc
+            finally:
+                if parent_fd != -1:
+                    try:
+                        os.close(parent_fd)
+                    except OSError:
+                        pass
 
             st = os.fstat(fd)
             if not stat_mod.S_ISREG(st.st_mode):
@@ -184,6 +201,15 @@ def advisory_lock(
                     raise ResearchLockError(f"Lock file permissions are unsafe: {path}") from exc
                 if stat_mod.S_IMODE(st.st_mode) & 0o077:
                     raise ResearchLockError(f"Lock file permissions are unsafe: {path}")
+            candidate_key = (st.st_dev, st.st_ino)
+            if candidate_key in _HELD_LOCKS:
+                existing = _read_metadata(fd)
+                detail = ""
+                if isinstance(existing, dict):
+                    detail = f" owner_metadata={json.dumps(existing, sort_keys=True)}"
+                raise ResearchLockError(
+                    f"Lock busy: unsupported lock reacquisition: {lock_name}.{detail}"
+                )
 
             try:
                 fcntl.flock(fd, lock_mode | fcntl.LOCK_NB)
@@ -213,6 +239,18 @@ def advisory_lock(
                 raise ResearchLockError(f"Lock path changed during acquisition: {path}")
             if pst.st_nlink > 1:
                 raise ResearchLockError(f"Lock file is hard-linked: {path}")
+            lock_key = (st_after.st_dev, st_after.st_ino)
+            if lock_key in _HELD_LOCKS:
+                existing = _read_metadata(fd)
+                detail = ""
+                if isinstance(existing, dict):
+                    detail = f" owner_metadata={json.dumps(existing, sort_keys=True)}"
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                acquired = False
+                raise ResearchLockError(
+                    f"Lock busy: unsupported lock reacquisition: {lock_name}.{detail}"
+                )
+            _HELD_LOCKS.add(lock_key)
             break
 
         metadata = LockOwnerMetadata(
@@ -249,24 +287,28 @@ def advisory_lock(
             pass
         yield info
     finally:
-        if acquired and st_after is not None:
-            try:
-                cur = os.fstat(fd)
-                if cur.st_ino == st_after.st_ino and cur.st_dev == st_after.st_dev:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    os.ftruncate(fd, 0)
-                    os.fsync(fd)
-            except OSError:
-                pass
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-        if fd != -1:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+        try:
+            if acquired and st_after is not None:
+                try:
+                    cur = os.fstat(fd)
+                    if cur.st_ino == st_after.st_ino and cur.st_dev == st_after.st_dev:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        os.ftruncate(fd, 0)
+                        os.fsync(fd)
+                except OSError:
+                    pass
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+        finally:
+            if lock_key is not None:
+                _HELD_LOCKS.discard(lock_key)
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 @contextmanager
