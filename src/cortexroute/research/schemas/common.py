@@ -17,6 +17,39 @@ _BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 _BOUNDED_TEXT = re.compile(r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$")
 
 
+class FrozenDict(dict[str, Any]):
+    """Read-only dict that preserves isinstance(dict) and JSON serialization."""
+
+    def __readonly(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("FrozenDict is immutable")
+
+    __setitem__ = __readonly
+    __delitem__ = __readonly
+    clear = __readonly
+    pop = __readonly
+    popitem = __readonly
+    setdefault = __readonly
+    update = __readonly
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (dict, (dict(self),))
+
+
+def deep_freeze(value: Any) -> Any:
+    """Recursively freeze mutable containers for immutable snapshots."""
+    if isinstance(value, FrozenDict):
+        return FrozenDict({k: deep_freeze(v) for k, v in value.items()})
+    if isinstance(value, dict):
+        return FrozenDict({k: deep_freeze(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(deep_freeze(v) for v in value)
+    if isinstance(value, tuple):
+        return tuple(deep_freeze(v) for v in value)
+    if isinstance(value, set):
+        return frozenset(deep_freeze(v) for v in value)
+    return value
+
+
 class ResearchStrictModel(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -92,6 +125,7 @@ class EvidenceMode(StrEnum):
 class ObservationEvidenceClass(StrEnum):
     SIMULATED = "simulated"
     MOCK_VERIFIED = "mock_verified"
+    OFFLINE_TRANSPORT_TEST = "offline_transport_test"
     NOT_EXECUTED = "not_executed"
     FAILED_REAL_ATTEMPT = "failed_real_attempt"
     INFERENCE_OBSERVED = "inference_observed"

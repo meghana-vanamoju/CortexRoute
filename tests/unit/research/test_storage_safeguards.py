@@ -1,14 +1,45 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from cortexroute.research.storage import (
     EvidenceStorageError,
+    atomic_write_text_immutable,
     atomic_write_text_safe,
     ensure_safe_child_path,
     validate_external_evidence_dir,
     validate_safe_artifact_id,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fix_tmp_perms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    import os as _os
+
+    _os.chmod(tmp_path, 0o700)
+    orig_mkdir = Path.mkdir
+    orig_makedirs = _os.makedirs
+
+    def _mkdir(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        try:
+            _os.chmod(self, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _makedirs(name: str | Path, mode: int = 0o777, exist_ok: bool = False) -> None:
+        orig_makedirs(name, mode=mode, exist_ok=exist_ok)
+        try:
+            _os.chmod(name, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setattr(_os, "makedirs", _makedirs)
+    yield
 
 
 def test_validate_safe_artifact_id() -> None:
@@ -63,3 +94,16 @@ def test_atomic_write_text_safe_refuses_symlink(tmp_path: Path) -> None:
     link.symlink_to(target)
     with pytest.raises(EvidenceStorageError):
         atomic_write_text_safe(link, "y")
+
+
+def test_atomic_write_text_immutable_refuses_overwrite(tmp_path: Path) -> None:
+    p = tmp_path / "artifact.json"
+    atomic_write_text_immutable(p, "one")
+    with pytest.raises(EvidenceStorageError, match="overwrite"):
+        atomic_write_text_immutable(p, "two")
+
+
+def test_atomic_write_text_safe_sets_permissions(tmp_path: Path) -> None:
+    p = tmp_path / "artifact.json"
+    atomic_write_text_safe(p, "ok")
+    assert (p.stat().st_mode & 0o777) == 0o600
