@@ -146,18 +146,35 @@ class AccountingPolicyBinding(HashedRecord):
     def from_authorization(
         cls, *, manifest: Any, binding: Any, authorization: Any
     ) -> AccountingPolicyBinding:
+        pairs = []
+        for p in authorization.allowed_provider_model_pairs or []:
+            if hasattr(p, "model_key") and hasattr(p, "provider"):
+                mk = str(p.model_key)
+                if "/" in mk:
+                    pairs.append(mk)
+                else:
+                    prov = getattr(p.provider, "value", p.provider)
+                    pairs.append(f"{prov}/{mk.split('/', 1)[-1]}")
+
+            else:
+                pairs.append(str(p))
+        warmups = getattr(authorization, "approved_warmup_requests", None)
+        if warmups is None:
+            warmups = getattr(authorization, "configured_warmup_requests", 0)
+        # Avoid circular dependency for real auths that bind accounting_policy_sha256.
+        auth_sha = authorization.checksum_sha256
+        if getattr(authorization, "real_auth_version", None):
+            auth_sha = "0" * 64
         return cls.build(
             experiment_id=manifest.experiment_id,
             manifest_sha256=manifest.checksum_sha256,
             manifest_binding_sha256=binding.checksum_sha256,
             authorization_id=authorization.approval_id,
-            authorization_sha256=authorization.checksum_sha256,
-            allowed_provider_model_pairs=tuple(
-                sorted(str(p) for p in (authorization.allowed_provider_model_pairs or []))
-            ),
+            authorization_sha256=auth_sha,
+            allowed_provider_model_pairs=tuple(sorted(pairs)),
             max_total_requests=authorization.max_total_requests,
             max_requests_per_model=dict(authorization.max_requests_per_model),
-            max_warmup_requests=authorization.approved_warmup_requests,
+            max_warmup_requests=int(warmups or 0),
             per_request_cost_ceiling_usd=str(authorization.per_request_cost_ceiling_usd),
             aggregate_cost_ceiling_usd=str(authorization.aggregate_cost_ceiling_usd),
             policy_version="stage4b2a-q3-v1",
