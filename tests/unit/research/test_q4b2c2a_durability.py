@@ -14,8 +14,8 @@ from cortexroute.research.harness.accounting import (
 )
 from cortexroute.research.harness.integrity import IntegrityAnchorStore
 from cortexroute.research.harness.locks import advisory_lock, revalidate_lock_identity
-from cortexroute.research.storage import EvidenceStorageError
 from cortexroute.research.schemas.common import AttemptReservationState
+from cortexroute.research.storage import EvidenceStorageError
 
 
 def _policy() -> AccountingPolicyBinding:
