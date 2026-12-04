@@ -66,9 +66,9 @@ If append succeeds and anchor advancement fails/uncertain: raise blocking `Accou
 
 ## Storage and locking (4B.2C.2A update)
 
-- `storage.py` now uses dir-fd-relative operations for critical atomic write and append paths: verified dir fd (`O_RDONLY|O_DIRECTORY|O_NOFOLLOW`), `os.open(..., dir_fd=...)`, `os.replace`/`os.link` with `src_dir_fd/dst_dir_fd`, `os.fsync(dir_fd)`, published-file verification through dir fd, hard-link/owner/perm checks. This improves WP3 but does not claim complete TOCTOU elimination or full component-by-component dir traversal for every mkdir path.
-- `locks.py` hardened with nlink rejection, fail-closed on unexpected pathname/inode replacement during acquisition, lock identity revalidation helper (`revalidate_lock_identity`), and parent-directory identity capture/check. Accounting/reconciliation revalidate lock identity before critical mutations. Full stable-dir-fd lock-file opening and exhaustive replacement matrix remain incomplete.
-- Lock order preserved: local inference lock -> experiment lock -> ledger/accounting lock. No automatic lock-file deletion.
+- `storage.py` critical directory traversal hardening: `_open_verified_dir_fd` walks absolute directory paths component-by-component from `/` using `O_RDONLY|O_DIRECTORY|O_NOFOLLOW` and `dir_fd`-relative opens; final target owner/permission checks are enforced (ancestor components are validated as directories/non-symlinks). `read_verified_bytes` reads critical files via verified parent dir fd + `O_NOFOLLOW`, verifies fd path/regular-file/hard-link/owner/unsafe world-writable perms, and reads through the fd. Critical harness reads (ledger, integrity policy, anchor, recovery evidence, reconciliation decisions/evidence checks) use verified reads. Atomic writes/appends remain dir-fd-relative with `O_NOFOLLOW` opens, dir-fd `replace/link/unlink`, published-file verification, and dir fsync. This improves WP3 but does not claim complete TOCTOU elimination for all filesystem races.
+- `locks.py` hardened with dir-fd-verified parent open for lock file creation/open, nlink rejection, fail-closed on unexpected pathname/inode replacement during acquisition, in-process reacquisition guard, owner-metadata on busy/reacquisition errors, and lock identity revalidation helper (`revalidate_lock_identity`). Accounting/reconciliation revalidate lock identity before critical mutations. No automatic lock-file deletion.
+- Lock order preserved: local inference lock -> experiment lock -> ledger/accounting lock.
 
 ## Reconciliation behavior
 
@@ -84,11 +84,20 @@ If append succeeds and anchor advancement fails/uncertain: raise blocking `Accou
 - `scripts/research_recovery.py apply --ledger ... --policy ... --decision ... [--evidence-root ...] [--anchor ...] --confirm`
 - Read-only operations remain read-only. Apply requires explicit `--confirm`. No real-dispatch commands.
 
+## 4B.2C.2A completion (offline/mock-only)
+
+Completed in this stage on `feature/controlled-empirical-execution`:
+- **D1 Storage traversal hardening:** `storage.py` uses component-by-component dir-fd traversal for verified directory opens and `read_verified_bytes` for critical anchored/harness reads; critical accounting/integrity/recovery/reconciliation reads use verified fd-based reads.
+- **D2 Lock handling:** `locks.py` uses dir-fd-verified parent open, in-process reacquisition guard, busy owner metadata, inode/nlink/symlink/owner checks, and `revalidate_lock_identity`; accounting/reconciliation critical mutation paths revalidate lock identity under lock.
+- **D3 Integrity downgrade gaps:** `AccountingLedger` supports strict integrity loading and rejects missing integrity policy/anchor mismatches in strict/anchored contexts; `run_offline_preflight` accepts `anchor_path`/`strict_integrity` and rejects missing required integrity/anchor/policy metadata in strict mode; authorized runner passes anchor/strict integrity.
+- **D4 Anchored mutation durability:** 10 deterministic fault-injection cases added in `tests/unit/research/test_q4b2c2a_durability.py` covering anchor missing/corrupt/checksum mismatch, failed anchor advance blocking, anchor write fsync failure, ledger append fsync failure, missing policy binding, missing integrity policy with anchor present, lock identity change blocking mutation, and no-silent-success on anchor advancement failure.
+- **D5 Anchored runner/reconciliation integration:** anchored runner integration test verifies exact mock invocation count and persisted ledger/anchor state, including restart/idempotent no-extra-invocation behavior.
+
 ## Remaining real-execution blockers
 
 - Trusted external integrity anchor with actual independent trust boundary not established/reviewed.
-- Storage pathname TOCTOU and dir_fd-relative hardening incomplete across all critical paths.
-- Advisory lock pathname replacement/same-user-admin residual risks.
+- Storage pathname TOCTOU and complete component-by-component hardening still not proven across every filesystem edge case.
+- Advisory lock same-user/admin residual risks remain; kernel flock is process-lifetime only.
 - Real-provider resource monitoring.
 - Defensible provider cost bounds (Groq unresolved).
 - Real dispatch-time authorization enforcement.

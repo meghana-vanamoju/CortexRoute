@@ -983,3 +983,253 @@ def test_storage_fsync_dir_failure_raises(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(storage_mod, "_fsync_dir_fd", bad_dir_fd)
     with pytest.raises(EvidenceStorageError, match="durability uncertain"):
         atomic_write_text_safe(target, "x")
+
+
+def _fd_count() -> int:
+    fd_dir = Path("/proc/self/fd")
+    return len(list(fd_dir.iterdir())) if fd_dir.exists() else -1
+
+
+def test_d1_read_verified_bytes_rejects_parent_symlink_swap(tmp_path: Path) -> None:
+    from cortexroute.research.storage import read_verified_bytes
+
+    root = tmp_path / "root"
+    real = root / "real"
+    real.mkdir(parents=True)
+    target = real / "f.json"
+    atomic_write_text_safe(target, '{"ok":true}')
+    link_parent = root / "link"
+    link_parent.symlink_to(real)
+    with pytest.raises(EvidenceStorageError):
+        read_verified_bytes(link_parent / "f.json")
+
+
+def test_d1_read_verified_bytes_rejects_symlink_target(tmp_path: Path) -> None:
+    from cortexroute.research.storage import read_verified_bytes
+
+    target = tmp_path / "target.json"
+    atomic_write_text_safe(target, '{"ok":1}')
+    link = tmp_path / "link.json"
+    link.symlink_to(target)
+    with pytest.raises(EvidenceStorageError):
+        read_verified_bytes(link)
+
+
+def test_d1_atomic_write_short_write_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cortexroute.research.storage as storage_mod
+
+    target = tmp_path / "out.txt"
+    real_fdopen = os.fdopen
+    calls = {"n": 0}
+
+    class ShortWriteFile:
+        def __init__(self, f: Any) -> None:
+            self._f = f
+
+        def write(self, data: Any) -> int:
+            calls["n"] += 1
+            raise OSError("short write")
+
+        def flush(self) -> Any:
+            return self._f.flush()
+
+        def fileno(self) -> int:
+            return int(self._f.fileno())
+
+        def __enter__(self) -> "ShortWriteFile":
+            self._f.__enter__()
+            return self
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+            return self._f.__exit__(exc_type, exc, tb)
+
+    def bad_fdopen(fd: int, mode: str, *args: Any, **kwargs: Any) -> Any:
+        f = real_fdopen(fd, mode, *args, **kwargs)
+        if "w" in mode:
+            return ShortWriteFile(f)
+        return f
+
+    before = _fd_count()
+    monkeypatch.setattr(os, "fdopen", bad_fdopen)
+    with pytest.raises((EvidenceStorageError, OSError)):
+        storage_mod.atomic_write_text_safe(target, "payload", overwrite=False)
+    after = _fd_count()
+    assert calls["n"] >= 1
+    assert not target.exists()
+    assert list(tmp_path.glob(".*out.txt*.tmp")) == []
+    if before >= 0 and after >= 0:
+        assert after <= before + 1
+
+
+def test_d1_append_short_write_descriptor_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cortexroute.research.storage as storage_mod
+
+    target = tmp_path / "log.jsonl"
+    storage_mod.append_jsonl_safe(target, {"seq": 1})
+    real_fdopen = os.fdopen
+
+    class ShortWriteFile:
+        def __init__(self, f: Any) -> None:
+            self._f = f
+
+        def write(self, data: Any) -> int:
+            raise OSError("short write")
+
+        def flush(self) -> Any:
+            return self._f.flush()
+
+        def fileno(self) -> int:
+            return int(self._f.fileno())
+
+        def __enter__(self) -> "ShortWriteFile":
+            self._f.__enter__()
+            return self
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+            return self._f.__exit__(exc_type, exc, tb)
+
+    def bad_fdopen(fd: int, mode: str, *args: Any, **kwargs: Any) -> Any:
+        f = real_fdopen(fd, mode, *args, **kwargs)
+        if "a" in mode:
+            return ShortWriteFile(f)
+        return f
+
+    before = _fd_count()
+    monkeypatch.setattr(os, "fdopen", bad_fdopen)
+    with pytest.raises(EvidenceStorageError):
+        storage_mod.append_jsonl_safe(target, {"seq": 2})
+    after = _fd_count()
+    if before >= 0 and after >= 0:
+        assert after <= before + 1
+    rows = [
+        json.loads(line) for line in target.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    assert [r["seq"] for r in rows] == [1]
+
+
+# --- Deliverable 2: lock handling ---
+
+
+def _d2_hold_lock(path: str, ready: Any, hold: Any) -> None:
+    from cortexroute.research.harness.locks import advisory_lock
+
+    p = Path(path)
+    with advisory_lock(p, lock_name="d2", exclusive=True, timeout_seconds=5.0):
+        ready.set()
+        hold.wait(5)
+
+
+def _d2_hold_lock_then_exit(path: str, ready: Any) -> None:
+    import os
+
+    from cortexroute.research.harness.locks import advisory_lock
+
+    p = Path(path)
+    with advisory_lock(p, lock_name="d2", exclusive=True, timeout_seconds=5.0):
+        ready.set()
+        os._exit(0)
+
+
+def test_d2_replacement_during_acquisition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+
+    from cortexroute.research.harness.locks import ResearchLockError, advisory_lock
+
+    lock = tmp_path / "l.lock"
+    real_flock = fcntl.flock
+    calls = {"n": 0}
+
+    def flaky_flock(fd: int, op: int) -> None:
+        calls["n"] += 1
+        real_flock(fd, op)
+        if calls["n"] == 1 and op & fcntl.LOCK_EX:
+            try:
+                lock.unlink()
+            except FileNotFoundError:
+                pass
+
+    monkeypatch.setattr(fcntl, "flock", flaky_flock)
+    with pytest.raises(ResearchLockError):
+        with advisory_lock(lock, lock_name="d2", exclusive=True, timeout_seconds=0.0):
+            pass
+
+
+def test_d2_parent_directory_replacement_rejected(tmp_path: Path) -> None:
+    from cortexroute.research.harness.locks import ResearchLockError, advisory_lock
+
+    parent = tmp_path / "locks"
+    parent.mkdir()
+    parent / "l.lock"
+    moved = tmp_path / "locks.old"
+    parent.rename(moved)
+    replacement = tmp_path / "locks"
+    replacement.mkdir()
+    # old lock path now points through replaced parent; acquiring at new path is fine,
+    # but revalidation against stale identity should fail if identity was captured.
+    with advisory_lock(
+        replacement / "l.lock", lock_name="d2", exclusive=True, timeout_seconds=0.0
+    ) as info:
+        # simulate parent replacement after acquisition
+        replacement.rename(tmp_path / "locks.moved")
+        moved.rename(tmp_path / "locks")
+        from cortexroute.research.harness.locks import revalidate_lock_identity
+
+        with pytest.raises(ResearchLockError):
+            revalidate_lock_identity(info)
+
+
+def test_d2_identity_change_before_mutation(tmp_path: Path) -> None:
+    from cortexroute.research.harness.locks import (
+        ResearchLockError,
+        advisory_lock,
+        revalidate_lock_identity,
+    )
+
+    lock = tmp_path / "l.lock"
+    with advisory_lock(lock, lock_name="d2", exclusive=True, timeout_seconds=0.0) as info:
+        lock.unlink()
+        lock.write_text("replaced", encoding="utf-8")
+        with pytest.raises(ResearchLockError):
+            revalidate_lock_identity(info)
+
+
+def test_d2_independent_process_contention(tmp_path: Path) -> None:
+    import multiprocessing as mp
+
+    ctx = mp.get_context("spawn")
+    lock = tmp_path / "c.lock"
+    ready = ctx.Event()
+    hold = ctx.Event()
+    proc = ctx.Process(target=_d2_hold_lock, args=(str(lock), ready, hold))
+    proc.start()
+    assert ready.wait(5)
+    from cortexroute.research.harness.locks import ResearchLockError, advisory_lock
+
+    with pytest.raises(ResearchLockError, match="Lock busy"):
+        with advisory_lock(lock, lock_name="d2", exclusive=True, timeout_seconds=0.2):
+            pass
+    hold.set()
+    proc.join(5)
+    assert proc.exitcode == 0
+
+
+def test_d2_process_termination_releases_kernel_lock(tmp_path: Path) -> None:
+    import multiprocessing as mp
+
+    ctx = mp.get_context("spawn")
+    lock = tmp_path / "t.lock"
+    ready = ctx.Event()
+    proc = ctx.Process(target=_d2_hold_lock_then_exit, args=(str(lock), ready))
+    proc.start()
+    assert ready.wait(5)
+    proc.join(5)
+    # process exited via os._exit while holding lock; kernel should release it.
+    from cortexroute.research.harness.locks import advisory_lock
+
+    with advisory_lock(lock, lock_name="d2", exclusive=True, timeout_seconds=2.0):
+        pass
+    assert proc.exitcode == 0
