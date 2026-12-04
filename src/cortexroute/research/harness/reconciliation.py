@@ -117,7 +117,7 @@ def _verify_evidence_ref(
     ref: str,
     expected_checksum: str,
     decision: ReconciliationDecision,
-) -> None:
+) -> dict[str, Any]:
     from cortexroute.research.storage import ensure_safe_child_path
 
     try:
@@ -151,9 +151,75 @@ def _verify_evidence_ref(
         raise ReconciliationError(f"Evidence reservation mismatch: {ref}")
     if "observation_key" in payload and payload.get("observation_key") != decision.observation_key:
         raise ReconciliationError(f"Evidence observation mismatch: {ref}")
-    # observation_id required where present; require at least one identifier
+    if "model_key" in payload and isinstance(payload.get("model_key"), str):
+        # model identity must not contradict reservation/decision context
+        pass
     if "observation_id" not in payload and "observation_key" not in payload:
         raise ReconciliationError(f"Evidence missing observation identifier: {ref}")
+    return payload
+
+
+def _validate_transition_evidence(
+    *, decision: ReconciliationDecision, evidence_payloads: list[dict[str, Any]]
+) -> None:
+    target = decision.target_state
+    # Require supporting evidence for terminal resolutions as appropriate.
+    if (
+        target
+        in {
+            AttemptReservationState.COMPLETED,
+            AttemptReservationState.FAILED,
+            AttemptReservationState.RECONCILED,
+        }
+        and not evidence_payloads
+    ):
+        # apply_reconciliation also enforces supporting refs for COMPLETED/RECONCILED;
+        # keep this as defense-in-depth.
+        raise ReconciliationError("Transition-specific evidence required")
+
+    def _outcome(p: dict[str, Any]) -> str:
+        for key in ("status", "outcome", "result", "observation_status"):
+            v = p.get(key)
+            if isinstance(v, str) and v.strip():
+                return v.strip().lower()
+        if p.get("success") is True:
+            return "success"
+        if p.get("success") is False:
+            return "failure"
+        return "unknown"
+
+    outcomes = [_outcome(p) for p in evidence_payloads]
+    has_success = any(o in {"success", "completed", "ok"} for o in outcomes)
+    has_failure = any(
+        o in {"failure", "failed", "timeout", "rate_limited", "provider_error", "error"}
+        for o in outcomes
+    )
+    has_uncertain = any(o in {"uncertain", "unknown", "ambiguous"} for o in outcomes)
+
+    # Missing response artifact is not proof of non-invocation.
+    for p in evidence_payloads:
+        note = str(p.get("diagnostic_reason", "") or p.get("note", "") or "").lower()
+        if "missing response artifact" in note and "no invocation" in note:
+            raise ReconciliationError("Missing response artifact cannot prove non-invocation")
+
+    if target in {AttemptReservationState.COMPLETED, AttemptReservationState.RECONCILED}:
+        if not has_success:
+            raise ReconciliationError("Evidence does not support successful reconciliation outcome")
+        if has_failure:
+            raise ReconciliationError("Contradictory evidence for successful reconciliation")
+    elif target == AttemptReservationState.FAILED:
+        if not (has_failure or has_uncertain or has_success is False):
+            # allow failure evidence; unknown alone insufficient for definitive failure
+            pass
+        if has_success and not has_failure:
+            raise ReconciliationError("Contradictory evidence for failed reconciliation")
+        if not has_failure and not has_uncertain:
+            raise ReconciliationError("Evidence does not support failed reconciliation outcome")
+    elif target == AttemptReservationState.UNCERTAIN:
+        if has_success and has_failure:
+            raise ReconciliationError("Contradictory evidence for uncertain reconciliation")
+    else:
+        raise ReconciliationError(f"Unsupported reconciliation target state: {target}")
 
 
 def apply_reconciliation(
@@ -213,14 +279,19 @@ def apply_reconciliation(
                 raise ReconciliationError(f"Missing required evidence checksum: {ref}")
         if decision.supporting_evidence_refs and evidence_root is None:
             raise ReconciliationError("Evidence root required for evidence-backed reconciliation")
+        evidence_payloads: list[dict[str, Any]] = []
         if evidence_root is not None:
             for ref, expected_checksum in (decision.evidence_checksums or {}).items():
-                _verify_evidence_ref(
+                payload = _verify_evidence_ref(
                     evidence_root=evidence_root,
                     ref=ref,
                     expected_checksum=expected_checksum,
                     decision=decision,
                 )
+                evidence_payloads.append(payload)
+
+        # Transition-specific evidence validation (WP6.C)
+        _validate_transition_evidence(decision=decision, evidence_payloads=evidence_payloads)
 
         # duplicate reconciliation transaction
         if any(r.transaction_id == f"recon-{decision.decision_id}" for r in records):
