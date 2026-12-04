@@ -430,6 +430,15 @@ class RecoveryInspector:
                             expected_observation_key=obs_key,
                         )
                     )
+                    # Link response artifacts so they are not treated as orphaned.
+                    try:
+                        payload = json.loads(data.decode("utf-8"))
+                    except Exception:  # noqa: BLE001
+                        payload = None
+                    if isinstance(payload, dict):
+                        rr = payload.get("response_artifact_ref")
+                        if isinstance(rr, str) and rr:
+                            referenced_refs.add(rr)
             elif evidence_refs and self.evidence_root is None:
                 evidence_present = None
                 evidence_valid = None

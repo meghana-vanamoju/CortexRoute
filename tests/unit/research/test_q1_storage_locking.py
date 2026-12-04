@@ -996,6 +996,8 @@ def test_d1_read_verified_bytes_rejects_parent_symlink_swap(tmp_path: Path) -> N
     root = tmp_path / "root"
     real = root / "real"
     real.mkdir(parents=True)
+    os.chmod(root, 0o700)
+    os.chmod(real, 0o700)
     target = real / "f.json"
     atomic_write_text_safe(target, '{"ok":true}')
     link_parent = root / "link"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -88,6 +89,35 @@ def _init_anchored(
         l2.load_policy_binding()
         l2.append_checked(_rec(1, "tx1"), limits=policy.to_limits())
     return ledger_path, anchor_path, policy
+
+
+@pytest.fixture(autouse=True)
+def _fix_tmp_perms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    import os as _os
+
+    _os.chmod(tmp_path, 0o700)
+    orig_mkdir = Path.mkdir
+    orig_makedirs = _os.makedirs
+
+    def _mkdir(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        try:
+            _os.chmod(self, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _makedirs(name: str | Path, mode: int = 0o777, exist_ok: bool = False) -> None:
+        orig_makedirs(name, mode=mode, exist_ok=exist_ok)
+        try:
+            _os.chmod(name, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setattr(_os, "makedirs", _makedirs)
+    yield
 
 
 def test_wp1_wp2_valid_initialized_empty_ledger(tmp_path: Path) -> None:

@@ -101,7 +101,7 @@ def _fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def _validate_dir_stat(path: Path, *, mode: int) -> None:
+def _validate_dir_stat(path: Path, *, mode: int, fix_unsafe: bool = False) -> None:
     try:
         st = os.lstat(path)
     except OSError as exc:
@@ -110,22 +110,21 @@ def _validate_dir_stat(path: Path, *, mode: int) -> None:
         raise EvidenceStorageError(f"Evidence directory must not be a symlink: {path}")
     if not stat.S_ISDIR(st.st_mode):
         raise EvidenceStorageError(f"Evidence path exists but is not a directory: {path}")
-    # Best-effort ownership check: directory must be owned by current uid on POSIX.
     if hasattr(os, "getuid"):
         try:
             if st.st_uid != os.getuid():
                 raise EvidenceStorageError(f"Evidence directory has unexpected owner: {path}")
         except OSError as exc:
             raise EvidenceStorageError(f"Unable to verify directory ownership: {path}") from exc
-    # Enforce restrictive permissions (no group/other bits).
     if stat.S_IMODE(st.st_mode) & 0o077:
-        try:
-            os.chmod(path, mode)
-            st = os.lstat(path)
-        except OSError as exc:
-            raise EvidenceStorageError(f"Unable to set directory permissions: {path}") from exc
-    if stat.S_IMODE(st.st_mode) & 0o077:
-        raise EvidenceStorageError(f"Evidence directory permissions are too permissive: {path}")
+        if fix_unsafe:
+            try:
+                os.chmod(path, mode)
+                st = os.lstat(path)
+            except OSError as exc:
+                raise EvidenceStorageError(f"Unable to set directory permissions: {path}") from exc
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            raise EvidenceStorageError(f"Evidence directory permissions are too permissive: {path}")
 
 
 def validate_external_evidence_dir(
@@ -153,7 +152,7 @@ def validate_external_evidence_dir(
             raise EvidenceStorageError("Evidence directory must be outside the repository")
     if create:
         if resolved.exists():
-            _validate_dir_stat(resolved, mode=mode)
+            _validate_dir_stat(resolved, mode=mode, fix_unsafe=True)
         else:
             # Create with restrictive mode; do not follow symlinks by pre-checking components.
             try:
@@ -168,7 +167,7 @@ def validate_external_evidence_dir(
                 raise EvidenceStorageError(f"Unable to set directory permissions: {exc}") from exc
             _fsync_dir(resolved.parent)
     if resolved.exists():
-        _validate_dir_stat(resolved, mode=mode)
+        _validate_dir_stat(resolved, mode=mode, fix_unsafe=bool(create))
     return resolved
 
 
@@ -198,8 +197,11 @@ def _safe_tmp_path(target: Path) -> Path:
     return target.with_name(f".{target.name}.{os.getpid()}.{token}.tmp")
 
 
-def _open_verified_dir_fd(path: Path, *, mode: int = 0o700) -> int:
-    """Open a directory by component-by-component dirfd-relative traversal."""
+def _open_verified_dir_fd(path: Path, *, mode: int = 0o700, fix_unsafe: bool = False) -> int:
+    """Open a directory by component-by-component dirfd-relative traversal.
+
+    Read-only callers must keep fix_unsafe=False so inspection does not mutate permissions.
+    """
     _require_posix_hardened()
     p = Path(path)
     if not p.is_absolute():
@@ -207,7 +209,6 @@ def _open_verified_dir_fd(path: Path, *, mode: int = 0o700) -> int:
     flags = os.O_RDONLY | os.O_DIRECTORY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
-    # Walk from filesystem root to avoid pathname reopen on the target.
     cur_fd = os.open("/", flags)
     try:
         st = os.fstat(cur_fd)
@@ -222,19 +223,18 @@ def _open_verified_dir_fd(path: Path, *, mode: int = 0o700) -> int:
                 nst = os.fstat(next_fd)
                 if not stat.S_ISDIR(nst.st_mode) or stat.S_ISLNK(nst.st_mode):
                     raise EvidenceStorageError(f"Not a directory: {path}")
-                # Only enforce owner/perm on final target directory to avoid
-                # false positives on system ancestors like /tmp.
                 if i == len(parts) - 1:
                     if hasattr(os, "getuid") and nst.st_uid != os.getuid():
                         raise EvidenceStorageError(f"Directory has unexpected owner: {path}")
                     if stat.S_IMODE(nst.st_mode) & 0o077:
-                        try:
-                            os.fchmod(next_fd, mode)
-                            nst = os.fstat(next_fd)
-                        except OSError as exc:
-                            raise EvidenceStorageError(
-                                f"Directory permissions unsafe: {path}"
-                            ) from exc
+                        if fix_unsafe:
+                            try:
+                                os.fchmod(next_fd, mode)
+                                nst = os.fstat(next_fd)
+                            except OSError as exc:
+                                raise EvidenceStorageError(
+                                    f"Directory permissions unsafe: {path}"
+                                ) from exc
                         if stat.S_IMODE(nst.st_mode) & 0o077:
                             raise EvidenceStorageError(f"Directory permissions unsafe: {path}")
             except Exception:
@@ -245,16 +245,16 @@ def _open_verified_dir_fd(path: Path, *, mode: int = 0o700) -> int:
         st = os.fstat(cur_fd)
         if not stat.S_ISDIR(st.st_mode):
             raise EvidenceStorageError(f"Not a directory: {path}")
-        # For root path (no parts), enforce owner/perm on final fd.
         if not parts:
             if hasattr(os, "getuid") and st.st_uid != os.getuid():
                 raise EvidenceStorageError(f"Directory has unexpected owner: {path}")
             if stat.S_IMODE(st.st_mode) & 0o077:
-                try:
-                    os.fchmod(cur_fd, mode)
-                    st = os.fstat(cur_fd)
-                except OSError as exc:
-                    raise EvidenceStorageError(f"Directory permissions unsafe: {path}") from exc
+                if fix_unsafe:
+                    try:
+                        os.fchmod(cur_fd, mode)
+                        st = os.fstat(cur_fd)
+                    except OSError as exc:
+                        raise EvidenceStorageError(f"Directory permissions unsafe: {path}") from exc
                 if stat.S_IMODE(st.st_mode) & 0o077:
                     raise EvidenceStorageError(f"Directory permissions unsafe: {path}")
         return cur_fd
@@ -414,7 +414,7 @@ def _write_fd_atomically(
     _assert_not_symlink(path.parent, "parent directory")
     path.parent.mkdir(parents=True, exist_ok=True)
     _reject_symlink_path(path.parent)
-    _validate_dir_stat(path.parent, mode=0o700)
+    _validate_dir_stat(path.parent, mode=0o700, fix_unsafe=True)
 
     if _lexists(path):
         if path.is_symlink():
@@ -429,7 +429,7 @@ def _write_fd_atomically(
         if not overwrite:
             raise EvidenceStorageError(f"Refusing to overwrite existing artifact: {path}")
 
-    dir_fd = _open_verified_dir_fd(path.parent)
+    dir_fd = _open_verified_dir_fd(path.parent, fix_unsafe=True)
     tmp_name = _safe_tmp_path(path).name
     target_name = path.name
     fd = -1
@@ -557,7 +557,7 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
     _assert_not_symlink(path.parent, "parent directory")
     path.parent.mkdir(parents=True, exist_ok=True)
     _reject_symlink_path(path.parent)
-    _validate_dir_stat(path.parent, mode=0o700)
+    _validate_dir_stat(path.parent, mode=0o700, fix_unsafe=True)
     if _lexists(path) and path.is_symlink():
         raise EvidenceStorageError("Refusing to append through symlink")
     if path.exists():
@@ -568,7 +568,7 @@ def append_jsonl_safe(path: Path, payload: dict[str, Any], *, file_mode: int = 0
             raise EvidenceStorageError(f"Ledger target has unexpected owner: {path}")
         if st.st_nlink > 1:
             raise EvidenceStorageError(f"Refusing to append to hard-linked target: {path}")
-    dir_fd = _open_verified_dir_fd(path.parent)
+    dir_fd = _open_verified_dir_fd(path.parent, fix_unsafe=True)
     fd = -1
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
@@ -620,7 +620,7 @@ def advisory_file_lock(lock_path: Path, *, exclusive: bool = True) -> Iterator[N
     _require_posix_hardened()
     _assert_not_symlink(lock_path.parent, "parent directory")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    _validate_dir_stat(lock_path.parent, mode=0o700)
+    _validate_dir_stat(lock_path.parent, mode=0o700, fix_unsafe=True)
     flags = os.O_RDWR | os.O_CREAT
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW

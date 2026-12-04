@@ -168,7 +168,7 @@ def advisory_lock(
             parent_fd = -1
             try:
                 try:
-                    parent_fd = _open_verified_dir_fd(path.parent)
+                    parent_fd = _open_verified_dir_fd(path.parent, fix_unsafe=True)
                 except Exception as exc:
                     raise ResearchLockError(
                         f"Unable to verify lock parent: {path.parent}: {exc}"

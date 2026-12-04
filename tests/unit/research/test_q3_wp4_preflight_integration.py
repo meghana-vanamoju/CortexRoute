@@ -1,7 +1,10 @@
 # mypy: disable-error-code="no-untyped-def,no-untyped-call,type-arg"
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from cortexroute.domain import ProviderName
 from cortexroute.research.dataset.io_jsonl import write_jsonl
@@ -232,6 +235,35 @@ def _run(pkg, **kw):
     )
     base.update(kw)
     return run_offline_preflight(**base)
+
+
+@pytest.fixture(autouse=True)
+def _fix_tmp_perms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    import os as _os
+
+    _os.chmod(tmp_path, 0o700)
+    orig_mkdir = Path.mkdir
+    orig_makedirs = _os.makedirs
+
+    def _mkdir(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        try:
+            _os.chmod(self, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _makedirs(name: str | Path, mode: int = 0o777, exist_ok: bool = False) -> None:
+        orig_makedirs(name, mode=mode, exist_ok=exist_ok)
+        try:
+            _os.chmod(name, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setattr(_os, "makedirs", _makedirs)
+    yield
 
 
 def test_wp4_valid_offline_package(tmp_path: Path) -> None:
