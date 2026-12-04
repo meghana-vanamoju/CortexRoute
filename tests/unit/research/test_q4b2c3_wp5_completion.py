@@ -71,7 +71,7 @@ class MockTransport(OfflineTestTransportBase):
             r = self.responses.pop(0)
             if isinstance(r, Exception):
                 raise r
-            return r
+            return r  # type: ignore[no-any-return]
         return RealTransportResponse(
             success=True,
             response_text="ok",
@@ -703,4 +703,5 @@ def test_wp5_restart_after_interrupted_reconciliation_blocks_until_resolved(tmp_
     )
     with pytest.raises(RealRunnerBlocked):
         runner2.run()
+    assert isinstance(runner2.transport, MockTransport)
     assert len(runner2.transport.calls) == 0
