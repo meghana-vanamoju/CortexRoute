@@ -269,11 +269,11 @@ def test_storage_parent_directory_replacement_simulation(
     outside.mkdir(mode=0o700)
     real_validate = storage_mod._validate_dir_stat
 
-    def swap_validate(path: Path, *, mode: int = 0o700) -> None:
+    def swap_validate(path: Path, *, mode: int = 0o700, fix_unsafe: bool = False) -> None:
         if path == child_dir and child_dir.exists() and not child_dir.is_symlink():
             child_dir.rmdir()
             child_dir.symlink_to(outside)
-        return real_validate(path, mode=mode)
+        return real_validate(path, mode=mode, fix_unsafe=fix_unsafe)
 
     monkeypatch.setattr(storage_mod, "_validate_dir_stat", swap_validate)
     with pytest.raises(EvidenceStorageError):
