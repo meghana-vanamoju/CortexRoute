@@ -280,6 +280,15 @@ class ResearchRealExecutionAuthorization(HashedRecord):
         payload["checksum_sha256"] = record_checksum(obj.model_dump(mode="json"))
         return cls.model_validate(payload)
 
+    def canonical_non_circular_identity_sha256(self) -> str:
+        """Stable identity excluding checksum and accounting_policy_sha256."""
+        dumped = self.model_dump(mode="json")
+        dumped.pop("checksum_sha256", None)
+        dumped.pop("accounting_policy_sha256", None)
+        from cortexroute.research.ids import sha256_hex
+
+        return sha256_hex(dumped)
+
 
 def validate_real_authorization_for_manifest(
     auth: ResearchRealExecutionAuthorization,

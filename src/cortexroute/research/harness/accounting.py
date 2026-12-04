@@ -161,10 +161,14 @@ class AccountingPolicyBinding(HashedRecord):
         warmups = getattr(authorization, "approved_warmup_requests", None)
         if warmups is None:
             warmups = getattr(authorization, "configured_warmup_requests", 0)
-        # Avoid circular dependency for real auths that bind accounting_policy_sha256.
-        auth_sha = authorization.checksum_sha256
-        if getattr(authorization, "real_auth_version", None):
-            auth_sha = "0" * 64
+        # Real auths bind accounting_policy_sha256, creating a circular dependency if policy
+        # stores the full auth checksum. Use a canonical non-circular identity instead.
+        if getattr(authorization, "real_auth_version", None) and hasattr(
+            authorization, "canonical_non_circular_identity_sha256"
+        ):
+            auth_sha = authorization.canonical_non_circular_identity_sha256()
+        else:
+            auth_sha = authorization.checksum_sha256
         return cls.build(
             experiment_id=manifest.experiment_id,
             manifest_sha256=manifest.checksum_sha256,

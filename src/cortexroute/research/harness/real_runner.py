@@ -1,10 +1,17 @@
 """Dedicated real empirical runner (Stage 4B.2C.3, offline architecture).
 
-Real dispatch is hard-disabled in normal runtime. Only offline test transports are allowed.
+Real dispatch is hard-disabled in normal runtime. Only internally controlled offline
+test transports (OfflineTestTransportBase subclasses) are allowed.
+
+Threat model (cooperative process): this boundary assumes trusted, reviewed code in
+the same process. It rejects arbitrary/marker-spoofed transports and does not provide
+sandboxing, network isolation guarantees against malicious in-process code, or
+OS-level containment. Operational activation requires a separately reviewed future step.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -39,6 +46,10 @@ from cortexroute.research.harness.real_authorization import (
     ResearchRealExecutionAuthorization,
     validate_real_authorization_for_manifest,
 )
+from cortexroute.research.harness.real_failure import (
+    InvocationProvenanceState,
+    RealExecutionFailureClass,
+)
 from cortexroute.research.harness.real_provider import (
     RealProviderSelectionError,
     validate_real_provider_pin,
@@ -47,6 +58,7 @@ from cortexroute.research.harness.recovery import RecoveryInspector
 from cortexroute.research.harness.resource_monitor import (
     LinuxProcResourceMonitor,
     RealResourcePolicy,
+    ResourcePressureError,
 )
 from cortexroute.research.schemas.common import (
     AttemptReservationState,
@@ -105,6 +117,20 @@ class OfflineTestTransport(Protocol):
     def send(self, request: RealTransportRequest) -> RealTransportResponse: ...
 
 
+class OfflineTestTransportBase:
+    """Internally controlled offline test transport base.
+
+    Arbitrary executable transports must not qualify by setting a marker attribute.
+    Subclass this in tests to provide deterministic fault-injection responses.
+    """
+
+    __cortexroute_offline_test_transport__ = True
+    is_offline_test_transport = True
+
+    def send(self, request: RealTransportRequest) -> RealTransportResponse:  # pragma: no cover
+        raise NotImplementedError
+
+
 @dataclass(frozen=True)
 class ScheduledRealAttempt:
     observation_id: str
@@ -142,6 +168,9 @@ class RealEmpiricalRunner:
         resource_monitor: LinuxProcResourceMonitor | None = None,
         meminfo_path: Path = Path("/proc/meminfo"),
         allowed_endpoints: tuple[str, ...] = ("http://127.0.0.1:11434",),
+        cancel_check: Callable[[], bool] | None = None,
+        runner_code_identity: str | None = None,
+        runner_config_identity: str | None = None,
     ) -> None:
         self.manifest = manifest
         self.binding = binding
@@ -156,6 +185,9 @@ class RealEmpiricalRunner:
         self.meminfo_path = meminfo_path
         self.allowed_endpoints = allowed_endpoints
         self._resource_monitor = resource_monitor
+        self.cancel_check = cancel_check or (lambda: False)
+        self.runner_code_identity = runner_code_identity
+        self.runner_config_identity = runner_config_identity
 
     def _now(self) -> datetime:
         return self.clock()
@@ -165,11 +197,17 @@ class RealEmpiricalRunner:
         msg = str(exc).lower()
         return "anchor" in msg or "integrity" in msg
 
-    def _require_offline_test_transport(self) -> OfflineTestTransport:
+    def _require_offline_test_transport(self) -> OfflineTestTransportBase:
         if self.transport is None:
             raise RealRunnerBlocked("No transport provided; real dispatch hard-disabled")
-        if not getattr(self.transport, "is_offline_test_transport", False):
-            raise RealRunnerBlocked("Only offline test transports are allowed in this stage")
+        if not isinstance(self.transport, OfflineTestTransportBase):
+            raise RealRunnerBlocked(
+                "Only internally controlled offline test transports are allowed"
+            )
+        if not bool(getattr(type(self.transport), "__cortexroute_offline_test_transport__", False)):
+            raise RealRunnerBlocked(
+                "Only internally controlled offline test transports are allowed"
+            )
         # Hard-disable normal runtime dispatch: no real transport implementation exists here.
         return self.transport
 
@@ -280,6 +318,10 @@ class RealEmpiricalRunner:
             raise RealRunnerBlocked("Real runner requires manifest.execution_mode == REAL")
         if not self.authorization.allow_real_execution or self.authorization.mock_execution_only:
             raise RealRunnerBlocked("Authorization not valid for real execution")
+        if self.runner_code_identity != self.authorization.runner_code_identity:
+            raise RealRunnerBlocked("Runner code identity mismatch")
+        if self.runner_config_identity != self.authorization.runner_config_identity:
+            raise RealRunnerBlocked("Runner config identity mismatch")
         validate_real_authorization_for_manifest(
             self.authorization,
             self.manifest,
@@ -349,6 +391,169 @@ class RealEmpiricalRunner:
             return path.relative_to(self.evidence_root).as_posix()
         except Exception:  # noqa: BLE001
             return path.name
+
+    @staticmethod
+    def _classify_invocation_failure(
+        invoke_err: str, *, invocation_observed: bool
+    ) -> tuple[RealExecutionFailureClass, InvocationProvenanceState]:
+        if "timeout" in invoke_err:
+            return (
+                RealExecutionFailureClass.TIMEOUT,
+                InvocationProvenanceState.TRANSPORT_INVOCATION_OBSERVED,
+            )
+        if "cancelled" in invoke_err:
+            return (
+                RealExecutionFailureClass.CANCELLATION,
+                InvocationProvenanceState.TRANSPORT_INVOCATION_OBSERVED,
+            )
+        if "insufficient_available_memory" in invoke_err or "excessive_swap_growth" in invoke_err:
+            return (
+                RealExecutionFailureClass.RESOURCE_PRESSURE_VIOLATION,
+                InvocationProvenanceState.TRANSPORT_INVOCATION_OBSERVED,
+            )
+        if "resource_monitor_unavailable" in invoke_err or "resource_precheck_failed" in invoke_err:
+            cls = RealExecutionFailureClass.RESOURCE_MONITOR_FAILURE
+            prov = (
+                InvocationProvenanceState.TRANSPORT_INVOCATION_OBSERVED
+                if invocation_observed
+                else InvocationProvenanceState.CONFIRMED_NO_TRANSPORT_INVOCATION
+            )
+            return cls, prov
+        if "response_publish_failed" in invoke_err:
+            return (
+                RealExecutionFailureClass.RESPONSE_PUBLICATION_FAILURE,
+                InvocationProvenanceState.RESPONSE_OBSERVED,
+            )
+        if "observation_publish_failed" in invoke_err:
+            return (
+                RealExecutionFailureClass.OBSERVATION_PUBLICATION_FAILURE,
+                InvocationProvenanceState.RESPONSE_OBSERVED,
+            )
+        if "finalization" in invoke_err or "anchor" in invoke_err:
+            return (
+                RealExecutionFailureClass.ANCHOR_ADVANCEMENT_FAILURE,
+                InvocationProvenanceState.RESPONSE_OBSERVED,
+            )
+        if invocation_observed:
+            return (
+                RealExecutionFailureClass.CONNECTION_FAILURE,
+                InvocationProvenanceState.TRANSPORT_INVOCATION_OBSERVED,
+            )
+        return (
+            RealExecutionFailureClass.CONNECTION_FAILURE,
+            InvocationProvenanceState.CONFIRMED_NO_TRANSPORT_INVOCATION,
+        )
+
+    def _invoke_transport_monitored(
+        self,
+        transport: OfflineTestTransportBase,
+        req: RealTransportRequest,
+        policy_res: RealResourcePolicy,
+    ) -> tuple[RealTransportResponse | None, LinuxProcResourceMonitor, bool, str | None]:
+        monitor = self._resource_monitor or LinuxProcResourceMonitor(
+            policy_res, meminfo_path=self.meminfo_path
+        )
+        # Pre-dispatch baseline/check - zero invocations if unavailable
+        try:
+            snap = monitor.sample()
+            monitor.check(snap)
+        except Exception as exc:  # noqa: BLE001
+            return None, monitor, False, f"resource_precheck_failed:{type(exc).__name__}"
+
+        async def _run() -> tuple[RealTransportResponse | None, bool, str | None]:
+            stop_event = asyncio.Event()
+            invocation_observed = False
+
+            async def _monitor_task() -> None:
+                await monitor.monitor(stop_event, poll_seconds=0.1)
+
+            async def _cancel_task() -> None:
+                while not stop_event.is_set():
+                    if self.cancel_check():
+                        raise asyncio.CancelledError("operator_cancelled")
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=0.05)
+                    except TimeoutError:
+                        pass
+
+            mon = asyncio.create_task(_monitor_task())
+            can = asyncio.create_task(_cancel_task())
+            try:
+                invoke_task = asyncio.create_task(asyncio.to_thread(transport.send, req))
+                # invocation observed once thread task is scheduled; conservative: mark when started
+                await asyncio.sleep(0)
+                invocation_observed = True
+                done, pending = await asyncio.wait(
+                    {invoke_task, mon, can}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if invoke_task in done:
+                    # transport finished; get result (may raise)
+                    exc = invoke_task.exception()
+                    stop_event.set()
+                    for t in pending:
+                        t.cancel()
+                    await asyncio.gather(*pending, return_exceptions=True)
+                    try:
+                        # ensure monitor saw no failure
+                        mexc: BaseException | None = None
+                        if mon.done() and not mon.cancelled():
+                            mexc = mon.exception()
+                        if mexc is not None:
+                            raise mexc
+                    except Exception:
+                        raise
+                    if exc is not None:
+                        raise exc
+                    resp = invoke_task.result()
+                    # final sample
+                    try:
+                        fs = monitor.sample()
+                        monitor.check(fs)
+                    except Exception as post_exc:  # noqa: BLE001
+                        return None, True, f"resource_postcheck_failed:{type(post_exc).__name__}"
+                    return resp, True, None
+                # monitor or cancel finished first
+                stop_event.set()
+                for t in pending:
+                    t.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                if can.done() and can.cancelled():
+                    return None, invocation_observed, "cancelled"
+                if mon.done() and not mon.cancelled():
+                    mexc = mon.exception()
+                    if isinstance(mexc, asyncio.CancelledError):
+                        return None, invocation_observed, "cancelled"
+                    if mexc is not None:
+                        reason = monitor.triggering_reason or "resource_monitor_unavailable"
+                        return None, invocation_observed, reason
+                return None, invocation_observed, "invocation_outcome_unknown"
+            except asyncio.CancelledError:
+                stop_event.set()
+                for t in [mon, can]:
+                    t.cancel()
+                await asyncio.gather(mon, can, return_exceptions=True)
+                return None, invocation_observed, "cancelled"
+            except Exception as exc:  # noqa: BLE001
+                stop_event.set()
+                for t in [mon, can]:
+                    t.cancel()
+                await asyncio.gather(mon, can, return_exceptions=True)
+                if isinstance(exc, ResourcePressureError):
+                    reason = monitor.triggering_reason or "resource_monitor_unavailable"
+                    return None, invocation_observed, reason
+                return None, invocation_observed, f"transport_exception:{type(exc).__name__}"
+            finally:
+                stop_event.set()
+
+        try:
+            resp, invocation_observed, err = asyncio.run(
+                asyncio.wait_for(_run(), timeout=policy_res.timeout_seconds)
+            )
+        except TimeoutError:
+            return None, monitor, True, "timeout"
+        except Exception as exc:  # noqa: BLE001
+            return None, monitor, False, f"resource_monitor_unavailable:{type(exc).__name__}"
+        return resp, monitor, invocation_observed, err
 
     def run(self) -> RealRunnerSummary:
         transport = self._require_offline_test_transport()
@@ -439,21 +644,7 @@ class RealEmpiricalRunner:
                     # Step 11 final validation immediately before transport
                     try:
                         self._validate_pre_dispatch(policy=policy, schedule=schedule)
-                        # resource pre-dispatch sample
-                        policy_res = RealResourcePolicy(
-                            min_available_ram_bytes=self.authorization.resource_min_available_ram_bytes,
-                            max_swap_growth_bytes=self.authorization.resource_max_swap_growth_bytes,
-                            max_context_tokens=self.authorization.max_context_tokens,
-                            max_output_tokens=self.authorization.max_output_tokens,
-                            timeout_seconds=self.authorization.timeout_seconds,
-                        )
-                        monitor = self._resource_monitor or LinuxProcResourceMonitor(
-                            policy_res, meminfo_path=self.meminfo_path
-                        )
-                        monitor.sample()
-                        monitor.check(monitor.last_sample)  # type: ignore[arg-type]
                     except Exception as exc:
-                        # conservative auditable outcome without invoking transport
                         recs = ledger.load()
                         seq = self._next_seq(recs)
                         fail_rec = self._make_record(
@@ -478,7 +669,6 @@ class RealEmpiricalRunner:
                             pass
                         raise RealRunnerBlocked(f"Pre-transport validation failed: {exc}") from exc
 
-                    # Step 12 invoke transport only if every gate passed
                     pin = next(
                         p
                         for p in self.authorization.allowed_provider_model_pairs
@@ -496,39 +686,289 @@ class RealEmpiricalRunner:
                         max_output_tokens=min(self.authorization.max_output_tokens, 256),
                         timeout_seconds=min(self.authorization.timeout_seconds, 120.0),
                     )
+                    policy_res = RealResourcePolicy(
+                        min_available_ram_bytes=self.authorization.resource_min_available_ram_bytes,
+                        max_swap_growth_bytes=self.authorization.resource_max_swap_growth_bytes,
+                        max_context_tokens=self.authorization.max_context_tokens,
+                        max_output_tokens=self.authorization.max_output_tokens,
+                        timeout_seconds=self.authorization.timeout_seconds,
+                    )
                     start = self._now()
-                    try:
-                        resp = transport.send(req)
-                    except Exception as exc:  # noqa: BLE001
-                        end = self._now()
-                        resp = RealTransportResponse(
-                            success=False,
-                            failure_code=FailureCode.UNKNOWN_PROVIDER_ERROR,
-                            diagnostic_reason=f"transport_exception:{type(exc).__name__}",
-                        )
-                        end_ts = end
-                    else:
-                        end_ts = self._now()
+                    resp, monitor, invocation_observed, invoke_err = (
+                        self._invoke_transport_monitored(transport, req, policy_res)
+                    )
+                    end_ts = self._now()
 
+                    if invoke_err is not None:
+                        failure_class, provenance = self._classify_invocation_failure(
+                            invoke_err, invocation_observed=invocation_observed
+                        )
+                        failure_note = f"{failure_class.value}:{invoke_err}"
+                        failure_code: FailureCode | None = FailureCode.UNKNOWN_PROVIDER_ERROR
+                        diagnostic = invoke_err
+                        to_state = AttemptReservationState.FAILED
+                        cost_known = True
+                        if failure_class == RealExecutionFailureClass.TIMEOUT:
+                            failure_code = FailureCode.TIMEOUT
+                            to_state = AttemptReservationState.UNCERTAIN
+                            cost_known = False
+                        elif failure_class in {
+                            RealExecutionFailureClass.CANCELLATION,
+                            RealExecutionFailureClass.RESOURCE_PRESSURE_VIOLATION,
+                        }:
+                            failure_code = FailureCode.UNKNOWN_PROVIDER_ERROR
+                            to_state = AttemptReservationState.UNCERTAIN
+                            cost_known = False
+                        elif failure_class == RealExecutionFailureClass.RESOURCE_MONITOR_FAILURE:
+                            failure_code = FailureCode.UNKNOWN_PROVIDER_ERROR
+                            if (
+                                provenance
+                                == InvocationProvenanceState.CONFIRMED_NO_TRANSPORT_INVOCATION
+                            ):
+                                to_state = AttemptReservationState.FAILED
+                                cost_known = True
+                            else:
+                                to_state = AttemptReservationState.UNCERTAIN
+                                cost_known = False
+                        elif (
+                            provenance
+                            != InvocationProvenanceState.CONFIRMED_NO_TRANSPORT_INVOCATION
+                        ):
+                            # Observed/unknown failures: uncertain, unknown cost.
+                            to_state = AttemptReservationState.UNCERTAIN
+                            cost_known = False
+                        if resp is None:
+                            resp = RealTransportResponse(
+                                success=False,
+                                failure_code=failure_code,
+                                diagnostic_reason=diagnostic,
+                            )
+                        resp_path = self._response_path(item.observation_id)
+                        resp_payload: dict[str, Any] = {
+                            "observation_id": item.observation_id,
+                            "reservation_id": reservation_id,
+                            "dispatch_intent_id": dispatch_intent_id,
+                            "experiment_id": self.manifest.experiment_id,
+                            "query_id": item.query_id,
+                            "model_key": item.model_key,
+                            "provider": item.provider.value,
+                            "execution_mode": EvidenceMode.REAL.value,
+                            "evidence_provenance": (
+                                ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST.value
+                            ),
+                            "failure_class": failure_class.value,
+                            "invocation_provenance": provenance.value,
+                            "success": False,
+                            "response_text": resp.response_text,
+                            "failure_code": resp.failure_code.value if resp.failure_code else None,
+                            "diagnostic_reason": resp.diagnostic_reason,
+                            "http_status_code": resp.http_status_code,
+                            "invocation_observed": invocation_observed,
+                            "resource_min_available_ram_bytes": monitor.minimum_available_ram_bytes,
+                            "resource_max_swap_growth_bytes": monitor.maximum_swap_growth_bytes,
+                            "resource_triggering_reason": monitor.triggering_reason,
+                            "started_at_utc": start.isoformat(),
+                            "ended_at_utc": end_ts.isoformat(),
+                        }
+                        try:
+                            resp_sha = self._write_immutable_json(resp_path, resp_payload)
+                        except Exception as exc:
+                            recs = ledger.load()
+                            seq = self._next_seq(recs)
+                            unc = self._make_record(
+                                seq=seq,
+                                observation_id=item.observation_id,
+                                reservation_id=reservation_id,
+                                dispatch_intent_id=dispatch_intent_id,
+                                query_id=item.query_id,
+                                model_key=item.model_key,
+                                repetition=item.repetition,
+                                is_warmup=item.is_warmup,
+                                from_state=AttemptReservationState.DISPATCHED,
+                                to_state=AttemptReservationState.UNCERTAIN,
+                                reserved_cost_usd="0.000000",
+                                committed_estimated_cost_usd="0.000000",
+                                cost_known=False,
+                                note="response_publish_failed",
+                            )
+                            try:
+                                ledger.append_checked(unc, limits=policy.to_limits())
+                            except Exception:  # noqa: BLE001
+                                pass
+                            raise RealRunnerBlocked(f"Response publication failed: {exc}") from exc
+
+                        obs = ExecutionObservation.build(
+                            observation_id=item.observation_id,
+                            experiment_id=self.manifest.experiment_id,
+                            query_id=item.query_id,
+                            repetition=item.repetition,
+                            requested_model_key=item.model_key,
+                            requested_provider=item.provider,
+                            execution_mode=EvidenceMode.REAL,
+                            evidence_class=ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST,
+                            started_at_utc=start,
+                            ended_at_utc=end_ts,
+                            usage=TokenUsage(),
+                            status=ObservationStatus.FAILURE,
+                            failure_code=resp.failure_code,
+                            diagnostic_reason=resp.diagnostic_reason,
+                            response_artifact_ref=self._evidence_ref(resp_path),
+                            response_sha256=resp_sha,
+                            config_hash=hashlib.sha256(
+                                f"{self.manifest.checksum_sha256}:{self.binding.checksum_sha256}".encode()
+                            ).hexdigest(),
+                        )
+                        obs_path = self._observation_path(item.observation_id)
+                        try:
+                            self._write_immutable_json(obs_path, obs.model_dump(mode="json"))
+                        except Exception as exc:
+                            recs = ledger.load()
+                            seq = self._next_seq(recs)
+                            unc = self._make_record(
+                                seq=seq,
+                                observation_id=item.observation_id,
+                                reservation_id=reservation_id,
+                                dispatch_intent_id=dispatch_intent_id,
+                                query_id=item.query_id,
+                                model_key=item.model_key,
+                                repetition=item.repetition,
+                                is_warmup=item.is_warmup,
+                                from_state=AttemptReservationState.DISPATCHED,
+                                to_state=AttemptReservationState.UNCERTAIN,
+                                reserved_cost_usd="0.000000",
+                                committed_estimated_cost_usd="0.000000",
+                                cost_known=False,
+                                note="observation_publish_failed_response_preserved",
+                                evidence_ref=self._evidence_ref(resp_path),
+                            )
+                            try:
+                                ledger.append_checked(unc, limits=policy.to_limits())
+                            except Exception:  # noqa: BLE001
+                                pass
+                            raise RealRunnerBlocked(
+                                f"Observation publication failed; response preserved: {exc}"
+                            ) from exc
+
+                        recs = ledger.load()
+                        seq = self._next_seq(recs)
+                        fin = self._make_record(
+                            seq=seq,
+                            observation_id=item.observation_id,
+                            reservation_id=reservation_id,
+                            dispatch_intent_id=dispatch_intent_id,
+                            query_id=item.query_id,
+                            model_key=item.model_key,
+                            repetition=item.repetition,
+                            is_warmup=item.is_warmup,
+                            from_state=AttemptReservationState.DISPATCHED,
+                            to_state=to_state,
+                            reserved_cost_usd="0.000000",
+                            committed_estimated_cost_usd="0.000000",
+                            cost_known=cost_known,
+                            note=failure_note,
+                            evidence_ref=self._evidence_ref(obs_path),
+                        )
+                        try:
+                            ledger.append_checked(fin, limits=policy.to_limits())
+                        except Exception as exc:
+                            raise RealRunnerBlocked(f"Finalization/anchor failure: {exc}") from exc
+                        observations.append(obs)
+                        # Block subsequent local dispatch on uncertain/observed-unknown outcomes
+                        # or pre-dispatch resource/environment failures.
+                        if to_state == AttemptReservationState.UNCERTAIN:
+                            raise RealRunnerBlocked(
+                                f"Blocking after invocation error: {failure_note}"
+                            )
+                        if (
+                            provenance
+                            == InvocationProvenanceState.CONFIRMED_NO_TRANSPORT_INVOCATION
+                            and (
+                                "resource_precheck_failed" in failure_note
+                                or "resource_monitor_unavailable" in failure_note
+                            )
+                        ):
+                            raise RealRunnerBlocked(
+                                f"Blocking after pre-dispatch resource failure: {failure_note}"
+                            )
+                        continue
+
+                    assert resp is not None
                     # Validate response identity
+                    identity_failure_class: RealExecutionFailureClass | None = None
                     if resp.actual_model_id and resp.actual_model_id != pin.provider_model_id:
+                        identity_failure_class = (
+                            RealExecutionFailureClass.PROVIDER_MODEL_IDENTITY_MISMATCH
+                        )
                         resp = RealTransportResponse(
                             success=False,
                             failure_code=FailureCode.SERVED_MODEL_MISMATCH,
                             diagnostic_reason="model_identity_mismatch",
                             http_status_code=resp.http_status_code,
                             response_text=resp.response_text,
+                            actual_model_id=resp.actual_model_id,
+                            model_digest=resp.model_digest,
+                            usage_prompt=resp.usage_prompt,
+                            usage_completion=resp.usage_completion,
+                            provider_reported_cost_usd=resp.provider_reported_cost_usd,
                         )
                     if resp.model_digest and resp.model_digest != pin.model_digest:
+                        identity_failure_class = (
+                            RealExecutionFailureClass.PROVIDER_MODEL_IDENTITY_MISMATCH
+                        )
                         resp = RealTransportResponse(
                             success=False,
                             failure_code=FailureCode.SERVED_MODEL_MISMATCH,
                             diagnostic_reason="model_digest_mismatch",
                             http_status_code=resp.http_status_code,
                             response_text=resp.response_text,
+                            actual_model_id=resp.actual_model_id,
+                            model_digest=resp.model_digest,
+                            usage_prompt=resp.usage_prompt,
+                            usage_completion=resp.usage_completion,
+                            provider_reported_cost_usd=resp.provider_reported_cost_usd,
                         )
 
                     # Step 13 persist immutable response evidence
+                    resp_failure_class = identity_failure_class
+                    if resp.success and (
+                        resp.usage_prompt is None or resp.usage_completion is None
+                    ):
+                        resp_failure_class = RealExecutionFailureClass.MISSING_USAGE
+                        resp = RealTransportResponse(
+                            success=False,
+                            failure_code=FailureCode.INVALID_RESPONSE,
+                            diagnostic_reason="missing_usage",
+                            http_status_code=resp.http_status_code,
+                            response_text=resp.response_text,
+                            actual_model_id=resp.actual_model_id,
+                            model_digest=resp.model_digest,
+                            usage_prompt=resp.usage_prompt,
+                            usage_completion=resp.usage_completion,
+                            provider_reported_cost_usd=resp.provider_reported_cost_usd,
+                            latency_ms=resp.latency_ms,
+                        )
+                    if not resp.success and resp_failure_class is None:
+                        if resp.failure_code == FailureCode.INVALID_RESPONSE:
+                            if resp.diagnostic_reason == "empty_response":
+                                resp_failure_class = RealExecutionFailureClass.EMPTY_RESPONSE
+                            else:
+                                resp_failure_class = RealExecutionFailureClass.INVALID_RESPONSE
+                        elif resp.failure_code == FailureCode.TIMEOUT:
+                            resp_failure_class = RealExecutionFailureClass.TIMEOUT
+                        elif resp.failure_code in {
+                            FailureCode.INVALID_CREDENTIAL,
+                            FailureCode.PERMISSION_DENIED,
+                        }:
+                            resp_failure_class = RealExecutionFailureClass.AUTHENTICATION_FAILURE
+                        elif resp.failure_code == FailureCode.RATE_LIMITING:
+                            resp_failure_class = RealExecutionFailureClass.RATE_LIMITING
+                        elif resp.failure_code == FailureCode.SERVED_MODEL_MISMATCH:
+                            resp_failure_class = (
+                                RealExecutionFailureClass.PROVIDER_MODEL_IDENTITY_MISMATCH
+                            )
+                        else:
+                            resp_failure_class = RealExecutionFailureClass.CONNECTION_FAILURE
+                    provenance = InvocationProvenanceState.RESPONSE_OBSERVED
                     resp_path = self._response_path(item.observation_id)
                     resp_payload = {
                         "observation_id": item.observation_id,
@@ -540,6 +980,8 @@ class RealEmpiricalRunner:
                         "provider": item.provider.value,
                         "execution_mode": EvidenceMode.REAL.value,
                         "evidence_provenance": ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST.value,  # noqa: E501
+                        "failure_class": resp_failure_class.value if resp_failure_class else None,
+                        "invocation_provenance": provenance.value,
                         "success": resp.success,
                         "response_text": resp.response_text,
                         "failure_code": resp.failure_code.value if resp.failure_code else None,

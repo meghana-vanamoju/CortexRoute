@@ -33,6 +33,7 @@ from cortexroute.research.harness.real_authorization import (
     ResearchRealExecutionAuthorization,
 )
 from cortexroute.research.harness.real_runner import (
+    OfflineTestTransportBase,
     RealEmpiricalRunner,
     RealRunnerBlocked,
     RealTransportRequest,
@@ -69,9 +70,7 @@ from cortexroute.research.schemas.query import BenchmarkQuery
 from cortexroute.research.schemas.report import DatasetValidationReport
 
 
-class MockTransport:
-    is_offline_test_transport = True
-
+class MockTransport(OfflineTestTransportBase):
     def __init__(self, responses=None):
         self.responses = list(responses or [])
         self.calls: list[RealTransportRequest] = []
@@ -353,6 +352,8 @@ def _real_ctx(tmp_path, *, n=1, manifest_kw=None, binding_kw=None, auth_kw=None,
         ledger_path=ledger_path,
         anchor_path=anchor_path,
         transport=transport or MockTransport(),
+        runner_code_identity=au.runner_code_identity,
+        runner_config_identity=au.runner_config_identity,
     )
     return runner, dict(
         m=m,
@@ -821,6 +822,8 @@ def test_wpc_restart_inconsistent_anchored_state_blocks(tmp_path):
         ledger_path=ctx["ledger_path"],
         anchor_path=ctx["anchor_path"],
         transport=MockTransport(),
+        runner_code_identity=ctx["au"].runner_code_identity,
+        runner_config_identity=ctx["au"].runner_config_identity,
     )
     with pytest.raises(Exception):  # noqa: B017
         runner2b.run()
@@ -844,6 +847,8 @@ def test_wpc_successful_restart_does_not_repeat_completed(tmp_path):
         ledger_path=ctx["ledger_path"],
         anchor_path=ctx["anchor_path"],
         transport=t2,
+        runner_code_identity=ctx["au"].runner_code_identity,
+        runner_config_identity=ctx["au"].runner_config_identity,
     )
     s2 = runner2.run()
     assert s2.ok
