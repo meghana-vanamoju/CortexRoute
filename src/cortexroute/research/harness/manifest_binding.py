@@ -127,6 +127,7 @@ class ExperimentInputBinding(HashedRecord):
     rubric_version: str
     repetitions: int = Field(ge=1, le=10)
     warmup_allowance: int = Field(ge=0, le=100)
+    configured_warmup_requests: int = Field(default=0, ge=0, le=100)
     deterministic_execution_order_ref: str | None = None
     deterministic_execution_order_sha256: str | None = None
     max_total_requests: int = Field(ge=1, le=10_000)
@@ -229,9 +230,14 @@ class ExperimentInputBinding(HashedRecord):
             self.per_request_cost_ceiling_usd, "per_request_cost_ceiling_usd"
         ) > finite_decimal(self.aggregate_cost_ceiling_usd, "aggregate_cost_ceiling_usd"):
             raise ValueError("per-request cost ceiling cannot exceed aggregate")
-        expected = record_checksum(self.model_dump(mode="json"))
+        if self.configured_warmup_requests > self.warmup_allowance:
+            raise ValueError("configured_warmup_requests cannot exceed warmup_allowance")
+        dumped = self.model_dump(mode="json")
+        expected = record_checksum(dumped)
         if self.checksum_sha256 != expected:
-            raise ValueError("checksum_sha256 does not match canonical record content")
+            legacy = {k: v for k, v in dumped.items() if k != "configured_warmup_requests"}
+            if self.checksum_sha256 != record_checksum(legacy):
+                raise ValueError("checksum_sha256 does not match canonical record content")
         return self
 
     @classmethod
