@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -12,6 +13,7 @@ from cortexroute.research.harness.accounting import (
     AccountingPolicyBinding,
     AccountingRecord,
 )
+from cortexroute.research.harness.authorized_runner import DeterministicMockExecutor as _FakeAdapter
 from cortexroute.research.harness.integrity import IntegrityAnchorStore
 from cortexroute.research.harness.locks import advisory_lock, revalidate_lock_identity
 from cortexroute.research.schemas.common import AttemptReservationState
@@ -51,6 +53,35 @@ def _rec(seq: int, tx: str) -> AccountingRecord:
         reserved_cost_usd="0.100000",
         created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
     )
+
+
+@pytest.fixture(autouse=True)
+def _fix_tmp_perms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    import os as _os
+
+    _os.chmod(tmp_path, 0o700)
+    orig_mkdir = Path.mkdir
+    orig_makedirs = _os.makedirs
+
+    def _mkdir(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        try:
+            _os.chmod(self, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _makedirs(name: str | Path, mode: int = 0o777, exist_ok: bool = False) -> None:
+        orig_makedirs(name, mode=mode, exist_ok=exist_ok)
+        try:
+            _os.chmod(name, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setattr(_os, "makedirs", _makedirs)
+    yield
 
 
 def test_wp5_anchor_advance_failure_blocks_further_mutation(
@@ -250,27 +281,6 @@ def test_d4_10_anchor_advance_failure_no_silent_success(
 
 
 # --- D5: anchored runner and reconciliation integration ---
-
-
-class _FakeAdapter:
-    __cortexroute_approved_mock_adapter__ = True
-    name = "deterministic_mock"
-
-    def __init__(self) -> None:
-        self.calls: list[object] = []
-
-    def execute(self, request: Any) -> Any:
-        self.calls.append(request)
-        from cortexroute.research.harness.authorized_runner import MockExecutionResult
-
-        return MockExecutionResult(
-            success=True,
-            response_text="ok",
-            usage_prompt=1,
-            usage_completion=1,
-            synthetic_latency_ms=1.0,
-            synthetic_cost_usd="0.000100",
-        )
 
 
 def _d5_ctx(tmp_path: Path) -> dict[str, Any]:
@@ -475,7 +485,7 @@ def test_d5_anchored_runner_exact_invocations_and_persisted_state(tmp_path: Path
     from cortexroute.research.harness.authorized_runner import AuthorizedResearchRunner
 
     ctx = _d5_ctx(tmp_path)
-    adapter = _FakeAdapter()
+    executor = _FakeAdapter()
     runner = AuthorizedResearchRunner(
         manifest=cast(Any, ctx["m"]),
         binding=cast(Any, ctx["b"]),
@@ -485,11 +495,11 @@ def test_d5_anchored_runner_exact_invocations_and_persisted_state(tmp_path: Path
         repo_root=cast(Path, ctx["repo"]),
         ledger_path=cast(Path, ctx["ledger_path"]),
         anchor_path=cast(Path, ctx["anchor_path"]),
-        adapter=cast(Any, adapter),
+        executor=cast(Any, executor),
     )
     s1 = runner.run()
     assert s1.ok
-    assert len(adapter.calls) == 1  # 1 warmup? or 1 eval; warmup_allowance=0 in _d5_ctx
+    assert len(executor.calls) == 1  # 1 warmup? or 1 eval; warmup_allowance=0 in _d5_ctx
     # persisted ledger and anchor exist
     assert ctx["ledger_path"].exists()
     assert ctx["anchor_path"].exists()
@@ -500,7 +510,7 @@ def test_d5_anchored_runner_exact_invocations_and_persisted_state(tmp_path: Path
     recs = l2.load()
     assert len(recs) >= 1
     # restart/idempotent: no extra invocations
-    adapter2 = _FakeAdapter()
+    executor2 = _FakeAdapter()
     runner2 = AuthorizedResearchRunner(
         manifest=cast(Any, ctx["m"]),
         binding=cast(Any, ctx["b"]),
@@ -510,8 +520,8 @@ def test_d5_anchored_runner_exact_invocations_and_persisted_state(tmp_path: Path
         repo_root=cast(Path, ctx["repo"]),
         ledger_path=cast(Path, ctx["ledger_path"]),
         anchor_path=cast(Path, ctx["anchor_path"]),
-        adapter=cast(Any, adapter2),
+        executor=cast(Any, executor2),
     )
     s2 = runner2.run()
     assert s2.ok
-    assert len(adapter2.calls) == 0
+    assert len(executor2.calls) == 0

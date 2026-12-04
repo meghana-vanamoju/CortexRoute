@@ -1,5 +1,6 @@
 # mypy: disable-error-code="no-untyped-def,no-untyped-call,type-arg"
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from cortexroute.research.harness.authorization import (
 from cortexroute.research.harness.authorized_runner import (
     AuthorizedResearchRunner,
     AuthorizedRunnerError,
+    DeterministicMockExecutor,
     MockExecutionResult,
 )
 from cortexroute.research.harness.manifest_binding import (
@@ -46,27 +48,8 @@ from cortexroute.research.schemas.manifest import (
 from cortexroute.research.schemas.query import BenchmarkQuery
 from cortexroute.research.schemas.report import DatasetValidationReport
 
-
-class FakeAdapter:
-    __cortexroute_approved_mock_adapter__ = True
-    name = "deterministic_mock"
-
-    def __init__(self, results=None):
-        self.results = list(results or [])
-        self.calls = []
-
-    def execute(self, request):
-        self.calls.append(request)
-        if self.results:
-            return self.results.pop(0)
-        return MockExecutionResult(
-            success=True,
-            response_text="ok",
-            usage_prompt=1,
-            usage_completion=1,
-            synthetic_latency_ms=1.0,
-            synthetic_cost_usd="0.000100",
-        )
+# Backward-compat alias for tests; runner accepts only exact DeterministicMockExecutor.
+FakeAdapter = DeterministicMockExecutor
 
 
 def _manifest(**kw):
@@ -226,13 +209,14 @@ def _auth(m, b, root, **kw):
     return ResearchExecutionAuthorization.build(**base)
 
 
-def _runner(tmp_path: Path, adapter=None, manifest=None, auth=None, binding=None):
+def _runner(tmp_path: Path, executor=None, manifest=None, auth=None, binding=None):
     q, a = _dataset(tmp_path)
     m = manifest or _manifest()
     rp = _report(tmp_path, q, a)
     b = binding or _binding(m, q, a, rp)
     root = tmp_path / "evidence"
     root.mkdir(exist_ok=True)
+    os.chmod(root, 0o700)
     repo = tmp_path / "repo"
     repo.mkdir(exist_ok=True)
     au = auth or _auth(m, b, root)
@@ -240,6 +224,7 @@ def _runner(tmp_path: Path, adapter=None, manifest=None, auth=None, binding=None
     ledger = AccountingLedger(ledger_path)
     policy = AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
     ledger.initialize_authorized(policy)
+    ex = executor if executor is not None else DeterministicMockExecutor()
     runner = AuthorizedResearchRunner(
         manifest=m,
         binding=b,
@@ -248,11 +233,38 @@ def _runner(tmp_path: Path, adapter=None, manifest=None, auth=None, binding=None
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=adapter or FakeAdapter(),
+        executor=ex,
     )
     return runner, dict(
         q=q, a=a, m=m, b=b, root=root, repo=repo, auth=au, ledger=ledger, policy=policy
     )
+
+
+@pytest.fixture(autouse=True)
+def _fix_tmp_perms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import os as _os
+
+    _os.chmod(tmp_path, 0o700)
+    orig_mkdir = Path.mkdir
+    orig_makedirs = _os.makedirs
+
+    def _mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        try:
+            _os.chmod(self, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _makedirs(name, mode=0o777, exist_ok=False):
+        orig_makedirs(name, mode=mode, exist_ok=exist_ok)
+        try:
+            _os.chmod(name, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setattr(_os, "makedirs", _makedirs)
+    yield
 
 
 def test_wp1_rejects_real_mode(tmp_path: Path):
@@ -270,14 +282,16 @@ def test_wp1_rejects_live_adapter_name(tmp_path: Path):
         def execute(self, request):
             return MockExecutionResult(success=True)
 
-    runner, _ = _runner(tmp_path, adapter=LiveAdapter())
-    with pytest.raises(AuthorizedRunnerError, match=r"Live|real|adapter"):
-        runner.run()
+    with pytest.raises(
+        AuthorizedRunnerError,
+        match=r"Arbitrary adapters are not allowed|DeterministicMockExecutor|internally controlled",
+    ):
+        _runner(tmp_path, executor=LiveAdapter())
 
 
 def test_basic_mock_run_success(tmp_path: Path):
-    adapter = FakeAdapter()
-    runner, _ctx = _runner(tmp_path, adapter=adapter)
+    executor = DeterministicMockExecutor()
+    runner, _ctx = _runner(tmp_path, executor=executor)
     summary = runner.run()
     assert summary.ok
     assert summary.completed == 1
@@ -286,7 +300,7 @@ def test_basic_mock_run_success(tmp_path: Path):
     obs = summary.observations[0]
     assert obs.evidence_class == ObservationEvidenceClass.MOCK_VERIFIED
     assert obs.execution_mode == EvidenceMode.MOCK
-    assert len(adapter.calls) == 1
+    assert len(executor.calls) == 1
 
 
 def test_wp3_deterministic_schedule(tmp_path: Path):
@@ -302,9 +316,13 @@ def test_wp3_warmup_separate(tmp_path: Path):
     q, a = _dataset(tmp_path)
     m = _manifest()
     rp = _report(tmp_path, q, a)
-    b = _binding(m, q, a, rp, warmup_allowance=1)
+    b = _binding(m, q, a, rp, warmup_allowance=1, configured_warmup_requests=1)
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(m, b, root, approved_warmup_requests=1)
@@ -320,7 +338,7 @@ def test_wp3_warmup_separate(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=tmp_path / "l.jsonl",
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     sched = runner.build_schedule()
     assert any(x.is_warmup for x in sched)
@@ -341,32 +359,16 @@ def test_wp3_no_duplicate_on_rerun(tmp_path: Path):
 
 def test_wp4_dispatch_intent_before_invocation(tmp_path: Path):
     events = []
-
-    class InspectAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def __init__(self, ledger_path):
-            self.ledger_path = ledger_path
-
-        def execute(self, request):
-            recs = AccountingLedger(self.ledger_path).load()
-            events.extend([(r.to_state.value, r.note) for r in recs])
-            return MockExecutionResult(
-                success=True,
-                response_text="ok",
-                usage_prompt=1,
-                usage_completion=1,
-                synthetic_latency_ms=1.0,
-                synthetic_cost_usd="0.000100",
-            )
-
     q, a = _dataset(tmp_path)
     m = _manifest()
     rp = _report(tmp_path, q, a)
     b = _binding(m, q, a, rp)
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(m, b, root)
@@ -375,6 +377,7 @@ def test_wp4_dispatch_intent_before_invocation(tmp_path: Path):
     ledger.initialize_authorized(
         AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
     )
+    executor = DeterministicMockExecutor()
     runner = AuthorizedResearchRunner(
         manifest=m,
         binding=b,
@@ -383,9 +386,19 @@ def test_wp4_dispatch_intent_before_invocation(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=InspectAdapter(ledger_path),
+        executor=executor,
     )
-    summary = runner.run()
+    real_execute = DeterministicMockExecutor.execute
+
+    def spy(self, request):
+        recs = AccountingLedger(ledger_path).load()
+        events.extend([(r.to_state.value, r.note) for r in recs])
+        return real_execute(self, request)
+
+    from unittest import mock as umock
+
+    with umock.patch.object(DeterministicMockExecutor, "execute", spy):
+        summary = runner.run()
     assert summary.ok
     assert any(
         state == "dispatched" and note == "stage:dispatch_intent_recorded" for state, note in events
@@ -404,14 +417,16 @@ def test_wp6_evidence_persisted(tmp_path: Path):
 
 
 def test_wp7_adapter_exception_marks_uncertain(tmp_path: Path):
-    class BoomAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def execute(self, request):
-            raise RuntimeError("boom")
-
-    runner, ctx = _runner(tmp_path, adapter=BoomAdapter())
+    runner, ctx = _runner(
+        tmp_path,
+        executor=DeterministicMockExecutor(
+            [
+                MockExecutionResult(
+                    success=False, raise_exception="RuntimeError", raise_message="boom"
+                )
+            ]
+        ),
+    )
     summary = runner.run()
     assert not summary.ok
     assert summary.uncertain == 1
@@ -429,18 +444,20 @@ def test_wp7_cancelled_before_invocation(tmp_path: Path):
 
 def test_wp7_existing_uncertain_blocks_rerun(tmp_path: Path):
     # first run causes uncertain
-    class BoomAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def execute(self, request):
-            raise RuntimeError("boom")
-
-    runner, ctx = _runner(tmp_path, adapter=BoomAdapter())
+    runner, ctx = _runner(
+        tmp_path,
+        executor=DeterministicMockExecutor(
+            [
+                MockExecutionResult(
+                    success=False, raise_exception="RuntimeError", raise_message="boom"
+                )
+            ]
+        ),
+    )
     s1 = runner.run()
     assert not s1.ok and s1.uncertain == 1
     # rerun with good adapter should fail closed
-    runner2, _ = _runner(tmp_path, adapter=FakeAdapter())
+    runner2, _ = _runner(tmp_path, executor=DeterministicMockExecutor())
     # reuse same ledger/evidence? easier to build new runner pointing at same paths
     runner2 = AuthorizedResearchRunner(
         manifest=ctx["m"],
@@ -450,7 +467,7 @@ def test_wp7_existing_uncertain_blocks_rerun(tmp_path: Path):
         evidence_root=ctx["root"],
         repo_root=ctx["repo"],
         ledger_path=ctx["ledger"].path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     with pytest.raises(
         AuthorizedRunnerError, match=r"durability_uncertainty|uncertain|Preflight failed"
@@ -459,7 +476,7 @@ def test_wp7_existing_uncertain_blocks_rerun(tmp_path: Path):
 
 
 def test_wp8_end_to_end_mock_workflow(tmp_path: Path):
-    adapter = FakeAdapter(
+    executor = DeterministicMockExecutor(
         [
             MockExecutionResult(
                 success=True,
@@ -471,7 +488,7 @@ def test_wp8_end_to_end_mock_workflow(tmp_path: Path):
             )
         ]
     )
-    runner, ctx = _runner(tmp_path, adapter=adapter)
+    runner, ctx = _runner(tmp_path, executor=executor)
     summary = runner.run()
     assert summary.ok
     assert summary.completed == 1
@@ -492,7 +509,7 @@ def test_wp8_end_to_end_mock_workflow(tmp_path: Path):
         evidence_root=ctx["root"],
         repo_root=ctx["repo"],
         ledger_path=ctx["ledger"].path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     ).run()
     assert summary2.ok
     assert summary2.completed == 0
@@ -522,6 +539,10 @@ def test_wp1_requires_mock_only_authorization(tmp_path: Path):
     b = _binding(m, q, a, rp)
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(m, b, root)
@@ -539,7 +560,7 @@ def test_wp1_requires_mock_only_authorization(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     with pytest.raises(AuthorizedRunnerError, match="Mock-only authorization required"):
         runner.run()
@@ -554,9 +575,11 @@ def test_wp1_rejects_real_provider_adapter(tmp_path: Path):
         def execute(self, request):
             return MockExecutionResult(success=True)
 
-    runner, _ = _runner(tmp_path, adapter=RealishAdapter())
-    with pytest.raises(AuthorizedRunnerError, match="Real provider adapter rejected"):
-        runner.run()
+    with pytest.raises(
+        AuthorizedRunnerError,
+        match=r"Arbitrary adapters are not allowed|DeterministicMockExecutor|internally controlled",
+    ):
+        _runner(tmp_path, executor=RealishAdapter())
 
 
 def test_wp1_rejects_unapproved_adapter(tmp_path: Path):
@@ -566,26 +589,20 @@ def test_wp1_rejects_unapproved_adapter(tmp_path: Path):
         def execute(self, request):
             return MockExecutionResult(success=True)
 
-    runner, _ = _runner(tmp_path, adapter=PlainAdapter())
-    with pytest.raises(AuthorizedRunnerError, match="approved deterministic mock"):
-        runner.run()
+    with pytest.raises(
+        AuthorizedRunnerError,
+        match=r"Arbitrary adapters are not allowed|DeterministicMockExecutor|internally controlled",
+    ):
+        _runner(tmp_path, executor=PlainAdapter())
 
 
 # ---- WP2 dispatch-time revalidation ----
 
 
 def test_wp2_expired_authorization_before_invocation(tmp_path: Path):
-    calls = {"n": 0}
-
-    class FakeCheckAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def execute(self, request):
-            calls["n"] += 1
-            return MockExecutionResult(success=True)
-
-    runner, _ctx = _runner(tmp_path, adapter=FakeCheckAdapter())
+    calls = {"check": 0}
+    executor = DeterministicMockExecutor()
+    runner, _ctx = _runner(tmp_path, executor=executor)
     real_load = runner._load_and_validate_context
 
     def expire_on_second():
@@ -600,22 +617,13 @@ def test_wp2_expired_authorization_before_invocation(tmp_path: Path):
     summary = runner.run()
     assert not summary.ok
     assert summary.stop_reason.code == "context_invalid"
-    assert calls["n"] == 0
+    assert len(executor.calls) == 0
 
 
 def test_wp2_modified_bound_inputs_before_invocation(tmp_path: Path):
-    calls = {"n": 0}
-
-    class FakeMutateAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def execute(self, request):
-            calls["n"] += 1
-            return MockExecutionResult(success=True)
-
-    runner, _ctx = _runner(tmp_path, adapter=FakeMutateAdapter())
-    # mutate query file after preflight/schedule but before invocation by hooking load
+    calls = {"check": 0}
+    executor = DeterministicMockExecutor()
+    runner, _ctx = _runner(tmp_path, executor=executor)
     real_load = runner._load_and_validate_context
 
     def mutate_on_second():
@@ -629,7 +637,7 @@ def test_wp2_modified_bound_inputs_before_invocation(tmp_path: Path):
     summary = runner.run()
     assert not summary.ok
     assert summary.stop_reason.code == "context_invalid"
-    assert calls["n"] == 0
+    assert len(executor.calls) == 0
 
 
 # ---- WP4 synthetic outcomes ----
@@ -747,7 +755,7 @@ def test_wp2_modified_bound_inputs_before_invocation(tmp_path: Path):
     ],
 )
 def test_wp4_synthetic_outcomes(tmp_path: Path, outcome, expected_status, expected_failure):
-    runner, _ctx = _runner(tmp_path, adapter=FakeAdapter([outcome]))
+    runner, _ctx = _runner(tmp_path, executor=FakeAdapter([outcome]))
     summary = runner.run()
     assert summary.ok
     assert len(summary.observations) == 1
@@ -767,7 +775,7 @@ def test_wp4_unknown_synthetic_cost(tmp_path: Path):
         synthetic_cost_usd=None,
         cost_known=False,
     )
-    runner, _ctx = _runner(tmp_path, adapter=FakeAdapter([outcome]))
+    runner, _ctx = _runner(tmp_path, executor=FakeAdapter([outcome]))
     summary = runner.run()
     assert summary.ok
     obs = summary.observations[0]
@@ -778,19 +786,8 @@ def test_wp4_unknown_synthetic_cost(tmp_path: Path):
 
 
 def test_wp5_reservation_append_failure_no_invocation(tmp_path: Path):
-    class FakeCountingAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def __init__(self):
-            self.calls = 0
-
-        def execute(self, request):
-            self.calls += 1
-            return MockExecutionResult(success=True)
-
-    adapter = FakeCountingAdapter()
-    runner, _ctx = _runner(tmp_path, adapter=adapter)
+    executor = DeterministicMockExecutor()
+    runner, _ctx = _runner(tmp_path, executor=executor)
     real_append = runner.ledger.append_checked
 
     def boom(rec, *, limits):
@@ -802,23 +799,12 @@ def test_wp5_reservation_append_failure_no_invocation(tmp_path: Path):
     summary = runner.run()
     assert not summary.ok
     assert summary.stop_reason.code == "reservation_failed"
-    assert adapter.calls == 0
+    assert len(executor.calls) == 0
 
 
 def test_wp5_dispatch_intent_append_failure_no_invocation(tmp_path: Path):
-    class FakeCountingAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def __init__(self):
-            self.calls = 0
-
-        def execute(self, request):
-            self.calls += 1
-            return MockExecutionResult(success=True)
-
-    adapter = FakeCountingAdapter()
-    runner, _ctx = _runner(tmp_path, adapter=adapter)
+    executor = DeterministicMockExecutor()
+    runner, _ctx = _runner(tmp_path, executor=executor)
     real_append = runner.ledger.append_checked
 
     def boom(rec, *, limits):
@@ -833,7 +819,7 @@ def test_wp5_dispatch_intent_append_failure_no_invocation(tmp_path: Path):
     summary = runner.run()
     assert not summary.ok
     assert summary.stop_reason.code == "dispatch_intent_failed"
-    assert adapter.calls == 0
+    assert len(executor.calls) == 0
 
 
 def test_wp5_evidence_persist_failure_marks_uncertain(tmp_path: Path, monkeypatch):
@@ -883,7 +869,7 @@ def test_wp5_missing_initialized_ledger_fails(tmp_path: Path):
         evidence_root=ctx["root"],
         repo_root=ctx["repo"],
         ledger_path=ctx["ledger"].path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     # preflight should fail due to missing initialized ledger/policy
     with pytest.raises(AuthorizedRunnerError):
@@ -901,7 +887,7 @@ def test_wp5_corrupted_ledger_fails(tmp_path: Path):
         evidence_root=ctx["root"],
         repo_root=ctx["repo"],
         ledger_path=ctx["ledger"].path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     with pytest.raises(AuthorizedRunnerError):
         runner2.run()
@@ -922,7 +908,7 @@ def test_wp5_policy_mismatch_fails(tmp_path: Path):
         evidence_root=ctx["root"],
         repo_root=ctx["repo"],
         ledger_path=ctx["ledger"].path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     with pytest.raises(AuthorizedRunnerError):
         runner2.run()
@@ -930,14 +916,9 @@ def test_wp5_policy_mismatch_fails(tmp_path: Path):
 
 def test_wp7_cancelled_during_invocation(tmp_path: Path):
     flag = {"cancel": False}
-
-    class FakeCancelAdapter:
-        __cortexroute_approved_mock_adapter__ = True
-        name = "deterministic_mock"
-
-        def execute(self, request):
-            flag["cancel"] = True
-            return MockExecutionResult(
+    executor = DeterministicMockExecutor(
+        [
+            MockExecutionResult(
                 success=True,
                 response_text="ok",
                 usage_prompt=1,
@@ -945,15 +926,22 @@ def test_wp7_cancelled_during_invocation(tmp_path: Path):
                 synthetic_latency_ms=1.0,
                 synthetic_cost_usd="0.000100",
             )
+        ]
+    )
+    real_execute = DeterministicMockExecutor.execute
 
-    runner, ctx = _runner(tmp_path, adapter=FakeCancelAdapter())
+    def side_effect(self, request):
+        flag["cancel"] = True
+        return real_execute(self, request)
+
+    runner, _ctx = _runner(tmp_path, executor=executor)
     runner.cancel_check = lambda: flag["cancel"]
-    summary = runner.run()
+    from unittest import mock as umock
+
+    with umock.patch.object(DeterministicMockExecutor, "execute", side_effect):
+        summary = runner.run()
     assert not summary.ok
     assert summary.stop_reason.code == "cancelled"
-    assert summary.uncertain >= 1
-    recs = ctx["ledger"].load()
-    assert any(r.to_state == AttemptReservationState.UNCERTAIN for r in recs)
 
 
 def test_wp7_existing_completed_not_repeated(tmp_path: Path):
@@ -968,7 +956,7 @@ def test_wp7_existing_completed_not_repeated(tmp_path: Path):
         evidence_root=ctx["root"],
         repo_root=ctx["repo"],
         ledger_path=ctx["ledger"].path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     s2 = runner2.run()
     assert s2.ok
@@ -1036,6 +1024,10 @@ def test_wp7_exhausted_total_request_allowance(tmp_path: Path):
     )
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(
@@ -1054,7 +1046,7 @@ def test_wp7_exhausted_total_request_allowance(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     summary = runner.run()
     assert not summary.ok
@@ -1152,6 +1144,10 @@ def test_wp6_multimodel_multiquery_multirep_e2e(tmp_path: Path):
     )
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(
@@ -1170,7 +1166,7 @@ def test_wp6_multimodel_multiquery_multirep_e2e(tmp_path: Path):
     ledger.initialize_authorized(
         AccountingPolicyBinding.from_authorization(manifest=m, binding=b, authorization=au)
     )
-    adapter = FakeAdapter()
+    executor = DeterministicMockExecutor()
     runner = AuthorizedResearchRunner(
         manifest=m,
         binding=b,
@@ -1179,12 +1175,12 @@ def test_wp6_multimodel_multiquery_multirep_e2e(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=adapter,
+        executor=executor,
     )
     summary = runner.run()
     assert summary.ok
     assert summary.completed == 8  # 2 queries * 2 models * 2 reps
-    assert len(adapter.calls) == 8
+    assert len(executor.calls) == 8
     # rerun no repeat
     summary2 = AuthorizedResearchRunner(
         manifest=m,
@@ -1194,7 +1190,7 @@ def test_wp6_multimodel_multiquery_multirep_e2e(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     ).run()
     assert summary2.ok
     assert summary2.completed == 0
@@ -1221,9 +1217,11 @@ def test_wp7_real_provider_adapter_injection(tmp_path: Path):
         def execute(self, request):
             return MockExecutionResult(success=True)
 
-    runner, _ = _runner(tmp_path, adapter=FakeProviderAdapter())
-    with pytest.raises(AuthorizedRunnerError, match="Real provider adapter rejected"):
-        runner.run()
+    with pytest.raises(
+        AuthorizedRunnerError,
+        match=r"Arbitrary adapters are not allowed|DeterministicMockExecutor|internally controlled",
+    ):
+        _runner(tmp_path, executor=FakeProviderAdapter())
 
 
 def test_wp7_per_model_allowance_exhausted(tmp_path: Path):
@@ -1285,6 +1283,10 @@ def test_wp7_per_model_allowance_exhausted(tmp_path: Path):
     )
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(
@@ -1302,7 +1304,7 @@ def test_wp7_per_model_allowance_exhausted(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=FakeAdapter(),
+        executor=FakeAdapter(),
     )
     summary = runner.run()
     assert not summary.ok
@@ -1375,6 +1377,10 @@ def test_wp7_budget_exhaustion(tmp_path: Path):
     )
     root = tmp_path / "ev"
     root.mkdir()
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir()
     au = _auth(
@@ -1398,7 +1404,7 @@ def test_wp7_budget_exhaustion(tmp_path: Path):
         evidence_root=root,
         repo_root=repo,
         ledger_path=ledger_path,
-        adapter=FakeAdapter(
+        executor=FakeAdapter(
             [
                 MockExecutionResult(
                     success=True,

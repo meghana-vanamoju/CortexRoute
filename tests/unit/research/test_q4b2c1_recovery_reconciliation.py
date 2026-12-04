@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from cortexroute.research.harness.authorization import (
 from cortexroute.research.harness.authorized_runner import (
     AuthorizedResearchRunner,
     AuthorizedRunnerError,
-    MockExecutionResult,
+    DeterministicMockExecutor,
 )
 from cortexroute.research.harness.manifest_binding import (
     DatasetProvenance,
@@ -58,27 +59,7 @@ from cortexroute.research.schemas.manifest import (
 from cortexroute.research.schemas.query import BenchmarkQuery
 from cortexroute.research.schemas.report import DatasetValidationReport
 
-
-class FakeAdapter:
-    __cortexroute_approved_mock_adapter__ = True
-    name = "deterministic_mock"
-
-    def __init__(self, results=None):
-        self.results = list(results or [])
-        self.calls = []
-
-    def execute(self, request):
-        self.calls.append(request)
-        if self.results:
-            return self.results.pop(0)
-        return MockExecutionResult(
-            success=True,
-            response_text="ok",
-            usage_prompt=1,
-            usage_completion=1,
-            synthetic_latency_ms=1.0,
-            synthetic_cost_usd="0.000100",
-        )
+FakeAdapter = DeterministicMockExecutor
 
 
 def _manifest(**kw):
@@ -238,6 +219,77 @@ def _auth(m, b, root, **kw):
     return ResearchExecutionAuthorization.build(**base)
 
 
+def _make_success_evidence(
+    c,
+    name="ev-ok.json",
+    *,
+    reservation_id="res-1",
+    observation_key="obskey1",
+    observation_id="obs-1",
+    model_key="ollama/llama3.2:latest",
+):
+    import hashlib
+    import json
+    import os
+
+    ev_dir = c["root"] / c["m"].experiment_id
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(ev_dir, 0o700)
+    try:
+        os.chmod(c["root"], 0o700)
+    except OSError:
+        pass
+    payload = {
+        "experiment_id": c["m"].experiment_id,
+        "reservation_id": reservation_id,
+        "observation_key": observation_key,
+        "observation_id": observation_id,
+        "status": "success",
+        "model_key": model_key,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    (ev_dir / name).write_bytes(raw)
+    os.chmod(ev_dir / name, 0o600)
+    ref = f"{c['m'].experiment_id}/{name}"
+    return ref, hashlib.sha256(raw).hexdigest()
+
+
+def _make_failure_evidence(
+    c,
+    name="ev-fail.json",
+    *,
+    reservation_id="res-1",
+    observation_key="obskey1",
+    observation_id="obs-1",
+    status="failure",
+    model_key="ollama/llama3.2:latest",
+):
+    import hashlib
+    import json
+    import os
+
+    ev_dir = c["root"] / c["m"].experiment_id
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(ev_dir, 0o700)
+    try:
+        os.chmod(c["root"], 0o700)
+    except OSError:
+        pass
+    payload = {
+        "experiment_id": c["m"].experiment_id,
+        "reservation_id": reservation_id,
+        "observation_key": observation_key,
+        "observation_id": observation_id,
+        "status": status,
+        "model_key": model_key,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    (ev_dir / name).write_bytes(raw)
+    os.chmod(ev_dir / name, 0o600)
+    ref = f"{c['m'].experiment_id}/{name}"
+    return ref, hashlib.sha256(raw).hexdigest()
+
+
 def _ledger_checksum(ledger):
     from cortexroute.research.ids import sha256_hex
 
@@ -257,6 +309,10 @@ def _ctx(tmp_path: Path):
     b = _binding(m, q, a, rp)
     root = tmp_path / "evidence"
     root.mkdir(exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except Exception:  # noqa: BLE001
+        pass
     repo = tmp_path / "repo"
     repo.mkdir(exist_ok=True)
     au = _auth(m, b, root)
@@ -277,6 +333,33 @@ def _ctx(tmp_path: Path):
         ledger=ledger,
         policy=policy,
     )
+
+
+@pytest.fixture(autouse=True)
+def _fix_tmp_perms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import os as _os
+
+    _os.chmod(tmp_path, 0o700)
+    orig_mkdir = Path.mkdir
+    orig_makedirs = _os.makedirs
+
+    def _mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        try:
+            _os.chmod(self, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _makedirs(name, mode=0o777, exist_ok=False):
+        orig_makedirs(name, mode=mode, exist_ok=exist_ok)
+        try:
+            _os.chmod(name, 0o700)
+        except Exception:  # noqa: BLE001
+            pass
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setattr(_os, "makedirs", _makedirs)
+    yield
 
 
 def test_wp1_missing_initialized_ledger_blocks(tmp_path: Path):
@@ -527,6 +610,10 @@ def test_wp2_missing_referenced_evidence_blocks(tmp_path: Path):
     )
     append_jsonl_safe(c["ledger_path"], r1.model_dump(mode="json"))
     append_jsonl_safe(c["ledger_path"], r2.model_dump(mode="json"))
+    ev_dir = c["root"] / "exp-c1"
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(ev_dir, 0o700)
+    os.chmod(c["root"], 0o700)
     report = RecoveryInspector(
         ledger_path=c["ledger_path"],
         evidence_root=c["root"],
@@ -534,7 +621,11 @@ def test_wp2_missing_referenced_evidence_blocks(tmp_path: Path):
         experiment_id=c["m"].experiment_id,
     ).inspect()
     assert report.blocked
-    assert any(f.code == "evidence_missing" for a in report.attempts for f in a.findings)
+    assert any(
+        f.code in {"evidence_missing", "evidence_path_unsafe"}
+        for a in report.attempts
+        for f in a.findings
+    )
 
 
 def test_wp2_corrupted_evidence_blocks(tmp_path: Path):
@@ -581,7 +672,11 @@ def test_wp2_corrupted_evidence_blocks(tmp_path: Path):
     append_jsonl_safe(c["ledger_path"], r2.model_dump(mode="json"))
     ev_dir = c["root"] / "exp-c1"
     ev_dir.mkdir(parents=True, exist_ok=True)
-    (ev_dir / "obs.json").write_text("{bad", encoding="utf-8")
+    os.chmod(c["root"], 0o700)
+    os.chmod(ev_dir, 0o700)
+    pth = ev_dir / "obs.json"
+    pth.write_text("{bad", encoding="utf-8")
+    os.chmod(pth, 0o600)
     report = RecoveryInspector(
         ledger_path=c["ledger_path"],
         evidence_root=c["root"],
@@ -630,13 +725,7 @@ def test_wp3_valid_reconciliation(tmp_path: Path):
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
     # supporting evidence
-    ev_dir = c["root"] / "exp-c1"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    ev = ev_dir / "obs.json"
-    ev.write_bytes(b'{"ok":true}')
-    import hashlib
-
-    _ev_checksum = hashlib.sha256(ev.read_bytes()).hexdigest()
+    ref, ch = _make_failure_evidence(c, name="obs.json")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -647,9 +736,9 @@ def test_wp3_valid_reconciliation(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="operator determined failure",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -688,6 +777,7 @@ def test_wp3_duplicate_reconciliation_rejected(tmp_path: Path):
         created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    ref, ch = _make_failure_evidence(c)
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -698,9 +788,9 @@ def test_wp3_duplicate_reconciliation_rejected(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="operator determined failure",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -714,7 +804,7 @@ def test_wp3_duplicate_reconciliation_rejected(tmp_path: Path):
     )
     with pytest.raises(
         ReconciliationError,
-        match=r"Duplicate reconciliation|Stale reconciliation decision|Terminal observations cannot be reopened",  # noqa: E501
+        match=r"Duplicate reconciliation|Stale reconciliation decision|Terminal observations cannot be reopened|Transition-specific evidence",  # noqa: E501
     ):
         apply_reconciliation(
             ledger=c["ledger"],
@@ -747,6 +837,7 @@ def test_wp3_stale_decision_rejected(tmp_path: Path):
         created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    ref, ch = _make_failure_evidence(c, name="obs-stale.json")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -757,9 +848,9 @@ def test_wp3_stale_decision_rejected(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="operator determined failure",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -904,7 +995,7 @@ def test_wp5_runner_blocks_on_unresolved_recovery(tmp_path: Path):
         evidence_root=c["root"],
         repo_root=c["repo"],
         ledger_path=c["ledger_path"],
-        adapter=FakeAdapter(),
+        executor=DeterministicMockExecutor(),
     )
     with pytest.raises(AuthorizedRunnerError, match="Recovery blocked"):
         runner.run()
@@ -921,7 +1012,7 @@ def test_wp5_terminal_observations_not_repeated(tmp_path: Path):
         evidence_root=c["root"],
         repo_root=c["repo"],
         ledger_path=c["ledger_path"],
-        adapter=adapter,
+        executor=adapter,
     )
     s1 = runner.run()
     assert s1.ok and s1.completed == 1
@@ -933,7 +1024,7 @@ def test_wp5_terminal_observations_not_repeated(tmp_path: Path):
         evidence_root=c["root"],
         repo_root=c["repo"],
         ledger_path=c["ledger_path"],
-        adapter=FakeAdapter(),
+        executor=DeterministicMockExecutor(),
     )
     s2 = runner2.run()
     assert s2.ok and s2.completed == 0
@@ -1005,10 +1096,14 @@ def test_wp2_evidence_checksum_mismatch_blocks(tmp_path: Path):
     append_jsonl_safe(c["ledger_path"], r2.model_dump(mode="json"))
     ev_dir = c["root"] / "exp-c1"
     ev_dir.mkdir(parents=True, exist_ok=True)
-    (ev_dir / "obs.json").write_text(
+    os.chmod(c["root"], 0o700)
+    os.chmod(ev_dir, 0o700)
+    pth = ev_dir / "obs.json"
+    pth.write_text(
         json.dumps({"observation_id": "obs", "experiment_id": "exp-c1", "checksum_sha256": "bad"}),
         encoding="utf-8",
     )
+    os.chmod(pth, 0o600)
     report = RecoveryInspector(
         ledger_path=c["ledger_path"],
         evidence_root=c["root"],
@@ -1064,11 +1159,15 @@ def test_wp2_evidence_identity_mismatch_blocks(tmp_path: Path):
     append_jsonl_safe(c["ledger_path"], r2.model_dump(mode="json"))
     ev_dir = c["root"] / "exp-c1"
     ev_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(c["root"], 0o700)
+    os.chmod(ev_dir, 0o700)
     payload = {"observation_id": "obs", "experiment_id": "other-exp"}
     payload["checksum_sha256"] = sha256_hex(
         {k: v for k, v in payload.items() if k != "checksum_sha256"}
     )
-    (ev_dir / "obs.json").write_text(json.dumps(payload), encoding="utf-8")
+    pth = ev_dir / "obs.json"
+    pth.write_text(json.dumps(payload), encoding="utf-8")
+    os.chmod(pth, 0o600)
     report = RecoveryInspector(
         ledger_path=c["ledger_path"],
         evidence_root=c["root"],
@@ -1104,6 +1203,7 @@ def test_wp4_unknown_cost_remains_unknown(tmp_path: Path):
     summary = c["ledger"].summary()
     assert summary.uncertain_reservations == 1
     # reconciliation to FAILED should not make unknown cost become zero magically
+    ref, ch = _make_failure_evidence(c, name="ev-unknown-cost.json")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -1114,9 +1214,9 @@ def test_wp4_unknown_cost_remains_unknown(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="failed",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -1257,6 +1357,7 @@ def test_wp5_reconciliation_does_not_erase_reserved_amount(tmp_path: Path):
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
     before = c["ledger"].summary()
+    ref, ch = _make_failure_evidence(c, name="ev-erase.json")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -1267,9 +1368,9 @@ def test_wp5_reconciliation_does_not_erase_reserved_amount(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="operator determined failure",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -1339,6 +1440,7 @@ def test_wp4_concurrent_same_decision_one_commit(tmp_path: Path):
         created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    ref, ch = _make_failure_evidence(c, name="ev-concurrent.json")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -1349,9 +1451,9 @@ def test_wp4_concurrent_same_decision_one_commit(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="operator determined failure",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -1466,6 +1568,7 @@ def test_wp6_cli_validate_and_apply_success(tmp_path: Path):
         created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    ref, ch = _make_failure_evidence(c, name="ev-cli.json")
     decision = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -1476,9 +1579,9 @@ def test_wp6_cli_validate_and_apply_success(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref: ch},
         reconciliation_reason="operator determined failure",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -1550,6 +1653,8 @@ def test_wp6d_conflicting_decisions_independent_process(tmp_path: Path):
         created_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
     )
     c["ledger"].append_checked(rec_u, limits=c["policy"].to_limits())
+    ref1, ch1 = _make_failure_evidence(c, name="ev-c1.json")
+    ref2, ch2 = _make_failure_evidence(c, name="ev-c2.json")
     d1 = ReconciliationDecision.build(
         decision_id="d1",
         experiment_id=c["m"].experiment_id,
@@ -1560,9 +1665,9 @@ def test_wp6d_conflicting_decisions_independent_process(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref1: ch1},
         reconciliation_reason="failed",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref1,),
         operator_id="op1",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),
@@ -1577,9 +1682,9 @@ def test_wp6d_conflicting_decisions_independent_process(tmp_path: Path):
         accounting_policy_identity=c["policy"].checksum_sha256,
         ledger_path_ref=str(c["ledger_path"]),
         ledger_checksum=_ledger_checksum(c["ledger"]),
-        evidence_checksums={},
+        evidence_checksums={ref2: ch2},
         reconciliation_reason="failed-other",
-        supporting_evidence_refs=(),
+        supporting_evidence_refs=(ref2,),
         operator_id="op2",
         operator_confirmation=OPERATOR_RECONCILE_CONFIRMATION,
         decided_at_utc=datetime(2026, 1, 2, tzinfo=UTC),

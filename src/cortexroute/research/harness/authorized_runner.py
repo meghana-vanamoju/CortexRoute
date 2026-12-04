@@ -8,12 +8,13 @@ or API spending.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
 
 from cortexroute.domain import CostEstimate, FailureCode, ProviderName, TokenUsage
 from cortexroute.research.harness.accounting import (
@@ -53,12 +54,6 @@ class AuthorizedRunnerError(RuntimeError):
     """Base error for mock-only authorized runner."""
 
 
-class MockAdapter(Protocol):
-    name: str
-
-    def execute(self, request: MockExecutionRequest) -> MockExecutionResult: ...
-
-
 @dataclass(frozen=True)
 class MockExecutionRequest:
     experiment_id: str
@@ -75,6 +70,8 @@ class MockExecutionRequest:
 
 @dataclass(frozen=True)
 class MockExecutionResult:
+    """Declarative synthetic outcome. No executable behavior."""
+
     success: bool
     failure_code: FailureCode | None = None
     diagnostic_reason: str | None = None
@@ -85,6 +82,61 @@ class MockExecutionResult:
     synthetic_latency_ms: float = 0.0
     synthetic_cost_usd: str | None = None
     cost_known: bool = True
+    # Declarative control: "cancelled" simulates cancellation during invocation.
+    cancelled: bool = False
+    # Declarative fault injection: raise a controlled exception type (no arbitrary code).
+    # Supported: "RuntimeError", "TimeoutError", "ConnectionError", "ValueError".
+    raise_exception: str | None = None
+    raise_message: str = "synthetic fault"
+
+
+class DeterministicMockExecutor:
+    """Internally controlled, data-only mock executor.
+
+    This is not an extension point for arbitrary code. Outcomes are declarative
+    MockExecutionResult records consumed in order.
+    """
+
+    __slots__ = ("_index", "_outcomes", "calls", "name")
+
+    def __init__(self, outcomes: tuple[MockExecutionResult, ...] | list[MockExecutionResult] = ()):
+        self._outcomes = tuple(outcomes)
+        self._index = 0
+        self.calls: list[MockExecutionRequest] = []
+        self.name = "deterministic_mock"
+
+    @property
+    def outcomes(self) -> tuple[MockExecutionResult, ...]:
+        return self._outcomes
+
+    def execute(self, request: MockExecutionRequest) -> MockExecutionResult:
+        self.calls.append(request)
+        if self._index < len(self._outcomes):
+            result = self._outcomes[self._index]
+            self._index += 1
+            if result.raise_exception:
+                exc_map = {
+                    "RuntimeError": RuntimeError,
+                    "TimeoutError": TimeoutError,
+                    "ConnectionError": ConnectionError,
+                    "ValueError": ValueError,
+                    "OSError": OSError,
+                }
+                exc_cls = exc_map.get(result.raise_exception)
+                if exc_cls is None:
+                    raise AuthorizedRunnerError(
+                        f"Unsupported declarative mock exception: {result.raise_exception}"
+                    )
+                raise exc_cls(result.raise_message)
+            return result
+        return MockExecutionResult(
+            success=True,
+            response_text="ok",
+            usage_prompt=1,
+            usage_completion=1,
+            synthetic_latency_ms=1.0,
+            synthetic_cost_usd="0.000100",
+        )
 
 
 @dataclass(frozen=True)
@@ -121,6 +173,29 @@ def _utc_now(clock: Callable[[], datetime] | None = None) -> datetime:
     return now.astimezone(UTC)
 
 
+@contextmanager
+def _mock_network_blocked() -> Iterator[None]:
+    """Best-effort cooperative network block for deterministic mock execution.
+
+    This is a cooperative guard for mock-only runs, not a sandbox.
+    """
+    import socket as _socket
+
+    real_socket = _socket.socket
+    real_create_connection = _socket.create_connection
+
+    def _blocked(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("Network access blocked during mock execution")
+
+    setattr(_socket, "socket", _blocked)  # noqa: B010
+    setattr(_socket, "create_connection", _blocked)  # noqa: B010
+    try:
+        yield
+    finally:
+        setattr(_socket, "socket", real_socket)  # noqa: B010
+        setattr(_socket, "create_connection", real_create_connection)  # noqa: B010
+
+
 class AuthorizedResearchRunner:
     """Mock-only authorized research runner. Never performs real dispatch."""
 
@@ -134,7 +209,9 @@ class AuthorizedResearchRunner:
         evidence_root: Path,
         repo_root: Path | None = None,
         ledger_path: Path,
-        adapter: MockAdapter,
+        mock_outcomes: Sequence[MockExecutionResult] | None = None,
+        executor: DeterministicMockExecutor | None = None,
+        adapter: object | None = None,
         anchor_path: Path | None = None,
         clock: Callable[[], datetime] | None = None,
         now_utc: datetime | None = None,
@@ -147,7 +224,9 @@ class AuthorizedResearchRunner:
         self.evidence_root = evidence_root
         self.repo_root = repo_root
         self.ledger_path = ledger_path
-        self.adapter = adapter
+        self.executor = self._resolve_executor(
+            mock_outcomes=mock_outcomes, executor=executor, adapter=adapter
+        )
         self.anchor_path = anchor_path
         self.clock = clock or (lambda: datetime.now(UTC))
         self._now_utc = now_utc
@@ -158,6 +237,63 @@ class AuthorizedResearchRunner:
         )
         self._validated = False
         self._snapshot: ValidatedInputSnapshot | None = None
+
+    @staticmethod
+    def _resolve_executor(
+        *,
+        mock_outcomes: Sequence[MockExecutionResult] | None,
+        executor: DeterministicMockExecutor | None,
+        adapter: object | None,
+    ) -> DeterministicMockExecutor:
+        provided = [
+            name
+            for name, value in (
+                ("mock_outcomes", mock_outcomes),
+                ("executor", executor),
+                ("adapter", adapter),
+            )
+            if value is not None
+        ]
+        if len(provided) > 1:
+            raise AuthorizedRunnerError(
+                "Provide exactly one of mock_outcomes, executor, or adapter"
+            )
+        if mock_outcomes is not None:
+            if not isinstance(mock_outcomes, (list, tuple)):
+                raise AuthorizedRunnerError(
+                    "mock_outcomes must be a sequence of MockExecutionResult"
+                )
+            outcomes: list[MockExecutionResult] = []
+            for i, item in enumerate(mock_outcomes):
+                if not isinstance(item, MockExecutionResult):
+                    raise AuthorizedRunnerError(
+                        f"mock_outcomes[{i}] must be MockExecutionResult, got {type(item).__name__}"
+                    )
+                outcomes.append(item)
+            return DeterministicMockExecutor(outcomes)
+        if executor is not None:
+            if not isinstance(executor, DeterministicMockExecutor):
+                raise AuthorizedRunnerError(
+                    "Only internally controlled DeterministicMockExecutor is allowed"
+                )
+            if getattr(executor.execute, "__func__", None) is not DeterministicMockExecutor.execute:
+                raise AuthorizedRunnerError("Custom executor execute() overrides are not allowed")
+            return executor
+        if adapter is not None:
+            if isinstance(adapter, DeterministicMockExecutor):
+                if (
+                    getattr(adapter.execute, "__func__", None)
+                    is not DeterministicMockExecutor.execute
+                ):
+                    raise AuthorizedRunnerError(
+                        "Custom executor execute() overrides are not allowed"
+                    )
+                return adapter
+            raise AuthorizedRunnerError(
+                "Arbitrary adapters are not allowed; "
+                "use declarative mock_outcomes or DeterministicMockExecutor"
+            )
+        return DeterministicMockExecutor()
 
     def _now(self) -> datetime:
         return _utc_now(self.clock)
@@ -184,19 +320,15 @@ class AuthorizedResearchRunner:
             raise AuthorizedRunnerError("Mock-only authorization required")
         if not bool(getattr(self.authorization, "mock_execution_authorized", False)):
             raise AuthorizedRunnerError("Affirmative mock execution authorization required")
-        cls = self.adapter.__class__
-        if not bool(getattr(cls, "__cortexroute_approved_mock_adapter__", False)):
-            raise AuthorizedRunnerError("Only narrow approved deterministic mock adapters allowed")
-        name = str(getattr(self.adapter, "name", "")).lower()
-        cls_name = cls.__name__.lower()
-        mod = str(getattr(cls, "__module__", "")).lower()
-        provider_name = str(getattr(self.adapter, "provider_name", "")).lower()
-        if "live" in name or "real" in name or "live" in cls_name or "realprovider" in cls_name:
-            raise AuthorizedRunnerError("Live/real adapter rejected")
-        if provider_name in {"ollama", "groq", "gemini", "openrouter"}:
-            raise AuthorizedRunnerError("Real provider adapter rejected")
-        if mod.startswith("cortexroute.providers") and "simulation" not in mod:
-            raise AuthorizedRunnerError("Real provider adapter rejected")
+        if not isinstance(self.executor, DeterministicMockExecutor):
+            raise AuthorizedRunnerError(
+                "Only internally controlled deterministic mock executor is allowed"
+            )
+        if (
+            getattr(self.executor.execute, "__func__", None)
+            is not DeterministicMockExecutor.execute
+        ):
+            raise AuthorizedRunnerError("Custom executor execute() overrides are not allowed")
 
     def _preflight(self) -> None:
         self._require_mock_only()
@@ -254,8 +386,13 @@ class AuthorizedResearchRunner:
         snap = self._snapshot
         assert snap is not None
         attempts: list[ScheduledAttempt] = []
-        # warm-up: deterministic, separate from evaluation
-        warmup_remaining = int(getattr(self.binding, "warmup_allowance", 0) or 0)
+        # warm-up: deterministic, separate from evaluation. Use configured count only.
+        configured_warmups = int(getattr(self.binding, "configured_warmup_requests", 0) or 0)
+        max_warmups = int(getattr(self.binding, "warmup_allowance", 0) or 0)
+        auth_warmups = int(getattr(self.authorization, "approved_warmup_requests", 0) or 0)
+        if configured_warmups > max_warmups or configured_warmups > auth_warmups:
+            raise AuthorizedRunnerError("Configured warm-ups exceed authorized allowance")
+        warmup_remaining = configured_warmups
         if warmup_remaining > 0:
             q0 = snap.queries[0]
             for model_key in self.manifest.allowed_models:
@@ -499,7 +636,7 @@ class AuthorizedResearchRunner:
                     tuple(observations),
                 )
 
-            # Invoke mock adapter
+            # Invoke deterministic mock executor (data-only, no arbitrary code).
             try:
                 req = MockExecutionRequest(
                     experiment_id=self.manifest.experiment_id,
@@ -513,8 +650,9 @@ class AuthorizedResearchRunner:
                     max_output_tokens=self.manifest.limits.max_output_tokens,
                     timeout_seconds=self.manifest.limits.timeout_seconds,
                 )
-                result = self.adapter.execute(req)
-                if self.cancel_check():
+                with _mock_network_blocked():
+                    result = self.executor.execute(req)
+                if bool(getattr(result, "cancelled", False)) or self.cancel_check():
                     recs = self.ledger.load()
                     seq = self._next_seq(recs)
                     rec = self._make_record(
@@ -619,11 +757,54 @@ class AuthorizedResearchRunner:
                 ),
             )
 
-            # Persist evidence
+            # Persist evidence: 1) response artifact, 2) observation, 3) accounting finalized later.
+            response_ref = ""
+            obs_ref = ""
             try:
-                ep = self._evidence_path(obs_id)
-                ep.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write_json_safe(ep, obs.model_dump(mode="json"), overwrite=False)
+                resp_dir = self.evidence_root / self.manifest.experiment_id / "responses"
+                obs_dir = self.evidence_root / self.manifest.experiment_id / "observations"
+                resp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                obs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                try:
+                    os.chmod(resp_dir, 0o700)
+                    os.chmod(obs_dir, 0o700)
+                except OSError:
+                    pass
+                resp_path = resp_dir / f"{obs_id}.response.json"
+                obs_path = obs_dir / f"{obs_id}.observation.json"
+                response_payload = {
+                    "schema_version": "1.0",
+                    "artifact_type": "synthetic_response",
+                    "experiment_id": self.manifest.experiment_id,
+                    "observation_id": obs_id,
+                    "reservation_id": f"res-{attempt.observation_key[:24]}",
+                    "observation_key": attempt.observation_key,
+                    "query_id": attempt.query_id,
+                    "model_key": attempt.model_key,
+                    "execution_mode": self.manifest.execution_mode.value,
+                    "evidence_provenance": obs.evidence_class.value,
+                    "response_text": result.response_text,
+                    "usage": {
+                        "prompt": result.usage_prompt,
+                        "completion": result.usage_completion,
+                    },
+                    "synthetic_latency_ms": float(result.synthetic_latency_ms),
+                    "synthetic_cost_usd": result.synthetic_cost_usd,
+                    "cost_known": bool(result.cost_known),
+                    "success": bool(result.success),
+                }
+                atomic_write_json_safe(resp_path, response_payload, overwrite=False)
+                response_ref = str(resp_path.relative_to(self.evidence_root))
+                # Observation links response artifact
+                obs_payload = obs.model_dump(mode="json")
+                obs_payload["response_artifact_ref"] = response_ref
+                # recompute checksum after ref update
+                from cortexroute.research.ids import record_checksum
+
+                obs_payload["checksum_sha256"] = "0" * 64
+                obs_payload["checksum_sha256"] = record_checksum(obs_payload)
+                atomic_write_json_safe(obs_path, obs_payload, overwrite=False)
+                obs_ref = str(obs_path.relative_to(self.evidence_root))
             except Exception as exc:  # noqa: BLE001
                 try:
                     recs = self.ledger.load()
@@ -636,6 +817,7 @@ class AuthorizedResearchRunner:
                         to_state=AttemptReservationState.UNCERTAIN,
                         reserved_cost_usd="0.000000",
                         cost_known=False,
+                        evidence_ref=response_ref or None,
                         note=f"stage:evidence_persist_failed:{type(exc).__name__}",
                     )
                     self._append(rec, policy)
@@ -680,7 +862,7 @@ class AuthorizedResearchRunner:
                     reserved_cost_usd="0.000000",
                     committed_estimated_cost_usd=result.synthetic_cost_usd or "0.000000",
                     cost_known=bool(result.cost_known),
-                    evidence_ref=str(ep.relative_to(self.evidence_root)),
+                    evidence_ref=obs_ref or response_ref or None,
                     note="stage:accounting_finalized",
                 )
                 self._append(rec, policy)
@@ -721,6 +903,12 @@ class AuthorizedResearchRunner:
                     tuple(observations),
                 )
 
+            # keep in-memory obs consistent with persisted ref
+            if response_ref and response_ref != obs.response_artifact_ref:
+                obs_data = obs.model_dump(mode="json")
+                obs_data["response_artifact_ref"] = response_ref
+                obs_data.pop("checksum_sha256", None)
+                obs = ExecutionObservation.build(**obs_data)
             observations.append(obs)
             if result.success:
                 completed += 1
