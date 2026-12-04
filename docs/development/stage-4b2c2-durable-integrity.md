@@ -107,3 +107,17 @@ Completed in this stage on `feature/controlled-empirical-execution`:
 ## Limitations
 
 This stage improves offline/mock-only integrity and fail-closed behavior. It does not claim independently trusted storage, cryptographic authenticity, complete tamper resistance, or exactly-once execution.
+
+
+## 4B.2C.2B completion
+
+Stage 4B.2C.2B completes WP6.A-E and WP7 on `feature/controlled-empirical-execution`.
+
+- **WP6.A**: Marker-based mock eligibility replaced by exact internal `DeterministicMockExecutor` and declarative `MockExecutionResult` outcomes. Arbitrary adapter/executor injection rejected. Cooperative-process network guard documented (not a sandbox).
+- **WP6.B**: Configured warm-up count separated from max authorized warm-up allowance. Separate immutable synthetic response artifact, normalized observation, and accounting finalization records linked by validated identities/refs. Mock/simulated evidence excluded from empirical training labels.
+- **WP6.C**: Transition-specific reconciliation evidence validation, contradiction/stale/duplicate/terminal-reopen rejection, durable decision provenance, no auto redispatch/uncertain budget release, single authoritative anchored ledger.
+- **WP6.D**: Essential concurrency/interruption/anchored-runner/reconciliation/integrity-downgrade validation with deterministic tests and exact invocation/persisted-state assertions.
+- **WP6.E**: Read-only CLI inspection hardened; unsafe permissions rejected without silent change; explicit confirmation required for reconciliation mutation.
+- **WP7**: Consolidated assurance matrix: `docs/development/stage-4b2c2-assurance-matrix.md`.
+
+Residual limitations remain: no independent operational trust, no complete TOCTOU elimination, no cryptographic authenticity, no exactly-once, no atomicity across independent files, no production-grade tamper resistance. Cooperative-process threat model only.
