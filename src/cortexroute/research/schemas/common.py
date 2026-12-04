@@ -125,6 +125,7 @@ class EvidenceMode(StrEnum):
 class ObservationEvidenceClass(StrEnum):
     SIMULATED = "simulated"
     MOCK_VERIFIED = "mock_verified"
+    OFFLINE_TRANSPORT_TEST = "offline_transport_test"
     NOT_EXECUTED = "not_executed"
     FAILED_REAL_ATTEMPT = "failed_real_attempt"
     INFERENCE_OBSERVED = "inference_observed"

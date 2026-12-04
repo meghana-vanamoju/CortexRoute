@@ -27,6 +27,7 @@ def _is_dev_label_evidence(obs: ExecutionObservation) -> bool:
     return obs.evidence_class in {
         ObservationEvidenceClass.SIMULATED,
         ObservationEvidenceClass.MOCK_VERIFIED,
+        ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST,
     }
 
 
