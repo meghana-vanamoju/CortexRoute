@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cortexroute.research.dataset.checksums import file_sha256
 from cortexroute.research.dataset.io_jsonl import read_jsonl
 from cortexroute.research.dataset.validation import (
     build_validation_report,
@@ -305,8 +306,15 @@ def validate_dataset(
     dataset_version: str,
     duplicate_reviews_path: Path | None = None,
 ) -> tuple[DatasetValidationReport, list[LeakageFinding], dict[str, Any]]:
+    # Hash before and after reading so a file replaced mid-validation cannot be
+    # bound to a report that appears to describe it.
+    q_sha_before = file_sha256(queries_path)
+    a_sha_before = file_sha256(annotations_path)
     q_records = read_jsonl(queries_path)
     a_records = read_jsonl(annotations_path)
+    q_sha_after = file_sha256(queries_path)
+    a_sha_after = file_sha256(annotations_path)
+
     queries, q_issues = validate_queries(q_records)
     query_ids = {q.query_id for q in queries}
     annotations, a_issues = validate_annotations(a_records, query_ids)
@@ -315,6 +323,16 @@ def validate_dataset(
     unresolved = unresolved_duplicate_errors(findings, reviews)
 
     issues = [*q_issues, *a_issues]
+    if q_sha_before != q_sha_after or a_sha_before != a_sha_after:
+        issues.append(
+            __import__(
+                "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
+            ).ValidationIssue(
+                severity="error",
+                code="input_modified_during_validation",
+                message="An input file changed while validation was running",
+            )
+        )
     for msg in unresolved:
         issues.append(
             # ValidationIssue is imported in build_validation_report path via dataset.validation
@@ -375,6 +393,10 @@ def validate_dataset(
                 }
                 for f in findings
             ],
+        },
+        input_checksums={
+            "query_dataset_sha256": q_sha_after,
+            "annotation_dataset_sha256": a_sha_after,
         },
     )
     return report, findings, cov
