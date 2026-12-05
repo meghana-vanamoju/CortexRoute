@@ -47,6 +47,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         annotations_path=Path(args.annotations),
         dataset_version=args.dataset_version,
         duplicate_reviews_path=Path(args.duplicate_reviews) if args.duplicate_reviews else None,
+        strict_pilot=args.strict_pilot,
     )
     report_path = Path(args.report_out)
     review_path = Path(args.duplicate_reviews_out) if args.duplicate_reviews_out else None
@@ -109,6 +110,11 @@ def main() -> int:
     p.add_argument("--report-out", required=True)
     p.add_argument("--duplicate-reviews", default=None)
     p.add_argument("--duplicate-reviews-out", default=None)
+    p.add_argument(
+        "--strict-pilot",
+        action="store_true",
+        help="Enforce the fixed 8x3 human-authored pilot dataset contract",
+    )
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=cmd_validate)
 

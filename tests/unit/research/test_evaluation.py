@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+from cortexroute.research.evaluation.assessment_workflow import load_rubric
 from cortexroute.research.evaluation.deterministic import (
     exact_match,
     json_valid,
@@ -49,3 +52,42 @@ def test_rubric_hard_fail() -> None:
     )
     agg = aggregate_scores(rubric, (), hard_fail_reasons=("empty_response",))
     assert agg.meets_minimum_quality is False
+
+
+def test_creative_writing_correctness_may_be_not_applicable() -> None:
+    root = Path(__file__).resolve().parents[3]
+    rubric = load_rubric(root / "configs/research/rubric.v1.json")
+    scores = (
+        CriterionScore(
+            criterion="instruction_compliance",
+            applicable=True,
+            score=2.0,
+            max_score=2.0,
+            evidence_state=CriterionEvidenceState.SCORED,
+        ),
+        CriterionScore(
+            criterion="correctness",
+            applicable=False,
+            score=None,
+            max_score=2.0,
+            evidence_state=CriterionEvidenceState.NOT_APPLICABLE,
+        ),
+        CriterionScore(
+            criterion="completeness",
+            applicable=True,
+            score=2.0,
+            max_score=2.0,
+            evidence_state=CriterionEvidenceState.SCORED,
+        ),
+        CriterionScore(
+            criterion="relevance",
+            applicable=True,
+            score=2.0,
+            max_score=2.0,
+            evidence_state=CriterionEvidenceState.SCORED,
+        ),
+    )
+    agg = aggregate_scores(rubric, scores)
+    assert agg.hard_fail_reasons == ()
+    assert agg.overall_quality_score == 1.0
+    assert agg.meets_minimum_quality is True
