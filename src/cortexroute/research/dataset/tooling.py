@@ -27,6 +27,15 @@ from cortexroute.research.schemas.common import (
     SensitivityClass,
     SourceType,
 )
+from cortexroute.research.schemas.provenance import (
+    PilotProvenanceMode,
+    ProvenancePolicyError,
+    approval_report_checks,
+    expected_source_type,
+    load_pilot_provenance,
+    provenance_report_checks,
+    validate_pilot_provenance,
+)
 from cortexroute.research.schemas.query import BenchmarkQuery
 from cortexroute.research.schemas.report import DatasetValidationReport, ValidationIssue
 from cortexroute.research.splitting.group_split import split_queries
@@ -263,6 +272,7 @@ def _strict_pilot_issues(
     dataset_version: str,
     raw_query_count: int,
     raw_annotation_count: int,
+    expected_source: SourceType = SourceType.HUMAN_AUTHORED,
 ) -> list[ValidationIssue]:
     """Checks that apply only to the fixed 8x3 human-authored pilot.
 
@@ -340,10 +350,10 @@ def _strict_pilot_issues(
             )
 
     for query in queries:
-        if query.source_type is not SourceType.HUMAN_AUTHORED:
+        if query.source_type is not expected_source:
             add(
                 "strict_pilot_source_type",
-                "Strict pilot queries must declare source_type=human_authored",
+                f"Strict pilot queries must declare source_type={expected_source.value}",
                 query.query_id,
             )
         if query.content_policy is not ContentPolicy.APPROVED_RESEARCH_PRIVATE:
@@ -510,6 +520,8 @@ def validate_dataset(
     dataset_version: str,
     duplicate_reviews_path: Path | None = None,
     strict_pilot: bool = False,
+    pilot_provenance: PilotProvenanceMode | None = None,
+    provenance_record_path: Path | None = None,
 ) -> tuple[DatasetValidationReport, list[LeakageFinding], dict[str, Any]]:
     # Hash before and after reading so a file replaced mid-validation cannot be
     # bound to a report that appears to describe it.
@@ -569,7 +581,59 @@ def validate_dataset(
             )
         )
 
-    if strict_pilot:
+    provenance_mode = pilot_provenance
+    provenance_record = None
+    if provenance_mode is not None and not strict_pilot:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                code="ai_provenance_requires_strict_pilot",
+                message="An explicit pilot provenance mode requires --strict-pilot",
+            )
+        )
+        provenance_mode = None
+    elif strict_pilot and provenance_mode is None:
+        # Legacy `--strict-pilot` remains human-authored-only.
+        provenance_mode = PilotProvenanceMode.HUMAN_AUTHORED
+
+    if strict_pilot and provenance_mode is not None:
+        if provenance_mode is PilotProvenanceMode.HUMAN_AUTHORED:
+            if provenance_record_path is not None:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="ai_provenance_unexpected_record",
+                        message="Human-authored mode must not carry an AI provenance record",
+                    )
+                )
+        elif provenance_record_path is None:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="ai_provenance_record_required",
+                    message=("AI-assisted pilot validation requires an explicit provenance record"),
+                )
+            )
+        else:
+            try:
+                provenance_record = load_pilot_provenance(provenance_record_path)
+                validate_pilot_provenance(
+                    provenance_record,
+                    mode=provenance_mode,
+                    dataset_version=dataset_version,
+                    query_sha256=q_sha_after,
+                    annotation_sha256=a_sha_after,
+                )
+            except (ProvenancePolicyError, OSError) as exc:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="ai_provenance_invalid",
+                        message=str(exc),
+                    )
+                )
+
+    if strict_pilot and provenance_mode is not None:
         issues.extend(
             _strict_pilot_issues(
                 queries,
@@ -577,6 +641,7 @@ def validate_dataset(
                 dataset_version=dataset_version,
                 raw_query_count=len(q_records),
                 raw_annotation_count=len(a_records),
+                expected_source=expected_source_type(provenance_mode),
             )
         )
         issues.extend(_strict_near_duplicate_group_issues(findings, reviews, queries))
@@ -600,6 +665,7 @@ def validate_dataset(
         checks["strict_pilot"] = True
     if (
         strict_pilot
+        and provenance_mode is PilotProvenanceMode.HUMAN_AUTHORED
         and queries
         and all(q.source_type is SourceType.HUMAN_AUTHORED for q in queries)
     ):
@@ -611,6 +677,18 @@ def validate_dataset(
             "synthetic_fixture": False,
             "provenance_basis": "declared_source_type_only",
         }
+    elif (
+        strict_pilot
+        and provenance_record is not None
+        and provenance_mode is not None
+        and provenance_mode is not PilotProvenanceMode.HUMAN_AUTHORED
+    ):
+        checks["dataset_provenance"] = provenance_report_checks(provenance_record, provenance_mode)
+        if provenance_mode is PilotProvenanceMode.HUMAN_APPROVED:
+            checks["authorship_status"] = "human_approved_ai_assisted"
+            checks["authorship_approval"] = approval_report_checks(provenance_record)
+        else:
+            checks["authorship_status"] = "unapproved_ai_assisted_draft"
 
     report = build_validation_report(
         report_id=f"val-{dataset_version}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}",

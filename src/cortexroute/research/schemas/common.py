@@ -93,6 +93,7 @@ class SourceType(StrEnum):
     SYNTHETIC_FIXTURE = "synthetic_fixture"
     HUMAN_AUTHORED = "human_authored"
     HUMAN_APPROVED = "human_approved"
+    AI_ASSISTED_DRAFT = "ai_assisted_draft"
 
 
 class ContentPolicy(StrEnum):
