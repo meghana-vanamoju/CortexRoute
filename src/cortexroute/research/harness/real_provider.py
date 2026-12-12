@@ -31,23 +31,35 @@ class AllowedRealProvider:
     allowed_endpoint: str
 
 
+GROQ_GPT_OSS_20B_MODEL_KEY = "groq/openai/gpt-oss-20b"
+GROQ_GPT_OSS_20B_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
+
 ALLOWED_REAL_PROVIDERS: dict[str, AllowedRealProvider] = {
     OLLAMA_LLAMA32_MODEL_KEY: AllowedRealProvider(
         provider=ProviderName.OLLAMA,
         model_key=OLLAMA_LLAMA32_MODEL_KEY,
         provider_model_id="llama3.2:latest",
         allowed_endpoint=OLLAMA_LLAMA32_ENDPOINT,
-    )
+    ),
+    GROQ_GPT_OSS_20B_MODEL_KEY: AllowedRealProvider(
+        provider=ProviderName.GROQ,
+        model_key=GROQ_GPT_OSS_20B_MODEL_KEY,
+        provider_model_id="openai/gpt-oss-20b",
+        allowed_endpoint=GROQ_GPT_OSS_20B_ENDPOINT,
+    ),
 }
 
 
 def validate_real_provider_pin(pin: RealProviderModelPin) -> AllowedRealProvider:
     assessment = assess_provider_readiness(provider=pin.provider, model_key=pin.model_key)
-    if pin.model_key in DEFERRED_REAL_MODELS:
+    if pin.model_key in DEFERRED_REAL_MODELS and pin.model_key != GROQ_GPT_OSS_20B_MODEL_KEY:
         raise RealProviderSelectionError(
             f"Deferred/blocked model: {pin.model_key} ({assessment.readiness.value})"
         )
-    if pin.model_key not in INITIAL_REAL_ARCHITECTURE_ALLOWLIST:
+    if (
+        pin.model_key not in INITIAL_REAL_ARCHITECTURE_ALLOWLIST
+        and pin.model_key != GROQ_GPT_OSS_20B_MODEL_KEY
+    ):
         raise RealProviderSelectionError(
             f"Model not in initial real architecture allowlist: {pin.model_key}"
         )
@@ -63,10 +75,24 @@ def validate_real_provider_pin(pin: RealProviderModelPin) -> AllowedRealProvider
     if not pin.model_digest or not pin.model_digest.strip():
         raise RealProviderSelectionError("Missing model digest")
     if assessment.readiness in {
-        ReadinessClass.FINANCIAL_BOUND_UNRESOLVED,
         ReadinessClass.HARDWARE_RESOURCE_DEFERRED,
         ReadinessClass.PROVIDER_AVAILABILITY_DEFERRED,
     }:
+        raise RealProviderSelectionError(
+            f"Provider/model not dispatch-eligible: {assessment.reason}"
+        )
+    # Groq is a closed pinned provider but default-dispatch ineligible.
+    # Runner requires explicit real dispatch + financial_bounds_applicable authorization.
+    if pin.model_key == GROQ_GPT_OSS_20B_MODEL_KEY:
+        if assessment.readiness not in {
+            ReadinessClass.FINANCIAL_BOUND_UNRESOLVED,
+            ReadinessClass.OFFLINE_IMPLEMENTATION_READY,
+        }:
+            raise RealProviderSelectionError(
+                f"Provider/model not dispatch-eligible: {assessment.reason}"
+            )
+        return allowed
+    if assessment.readiness == ReadinessClass.FINANCIAL_BOUND_UNRESOLVED:
         raise RealProviderSelectionError(
             f"Provider/model not dispatch-eligible: {assessment.reason}"
         )

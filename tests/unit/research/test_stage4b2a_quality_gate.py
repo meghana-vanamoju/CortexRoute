@@ -606,7 +606,7 @@ def test_preflight_groq_fail_closed(tmp_path: Path) -> None:
         repo_root=repo,
     )
     assert not result.ok
-    assert any(i.code == "cost_bound_unresolved" for i in result.issues)
+    assert any(i.code == "financial_bounds_not_authorized" for i in result.issues)
     assert all(cb.dispatch_allowed is False for cb in result.cost_bounds)
 
 

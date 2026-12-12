@@ -47,10 +47,11 @@ OLLAMA_LLAMA32_ENDPOINT = "http://127.0.0.1:11434"
 OLLAMA_LLAMA32_PROVIDER = ProviderName.OLLAMA
 
 INITIAL_REAL_ARCHITECTURE_ALLOWLIST: frozenset[str] = frozenset({OLLAMA_LLAMA32_MODEL_KEY})
+GROQ_GPT_OSS_20B_MODEL_KEY = "groq/openai/gpt-oss-20b"
+
 DEFERRED_REAL_MODELS: frozenset[str] = frozenset(
     {
         "ollama/qwen3:8b",
-        "groq/openai/gpt-oss-20b",
         "gemini/gemini-3.5-flash-lite",
         "openrouter/google/gemma-4-26b-a4b-it:free",
     }
@@ -62,15 +63,7 @@ def assess_provider_readiness(
 ) -> ProviderReadinessAssessment:
     """Assess readiness. Never grants eligibility from historical smoke tests alone."""
     if model_key in DEFERRED_REAL_MODELS:
-        if model_key == "groq/openai/gpt-oss-20b":
-            return ProviderReadinessAssessment(
-                provider=provider,
-                model_key=model_key,
-                readiness=ReadinessClass.FINANCIAL_BOUND_UNRESOLVED,
-                dispatch_allowed=False,
-                reason="Groq financial/token/reasoning bound unresolved; fail closed.",
-                blockers=("groq_cost_bound_unresolved",),
-            )
+        # (groq handled below as bounded-estimate candidate)
         if model_key == "ollama/qwen3:8b":
             return ProviderReadinessAssessment(
                 provider=provider,
@@ -105,6 +98,28 @@ def assess_provider_readiness(
             dispatch_allowed=False,
             reason="Deferred model.",
             blockers=("deferred",),
+        )
+
+    if model_key == GROQ_GPT_OSS_20B_MODEL_KEY and provider is ProviderName.GROQ:
+        return ProviderReadinessAssessment(
+            provider=provider,
+            model_key=model_key,
+            readiness=ReadinessClass.FINANCIAL_BOUND_UNRESOLVED,
+            dispatch_allowed=False,
+            reason=(
+                "Groq gpt-oss-20b has documented token pricing and max-output controls for a "
+                "conservative engineering cost estimate, but not a provider-enforced "
+                "per-request cap (monthly spend limit is org-wide and delayed). Default "
+                "remains fail-closed; dispatch requires explicit owner authorization with "
+                "financial_bounds_applicable=true, strict ceilings, bounded max_output_tokens, "
+                "and verified credentials."
+            ),
+            blockers=(
+                "groq_cost_bound_unresolved",
+                "separate_owner_authorization_required",
+                "financial_bounds_authorization_required",
+                "credentials_unverified",
+            ),
         )
 
     if model_key == OLLAMA_LLAMA32_MODEL_KEY and provider is ProviderName.OLLAMA:

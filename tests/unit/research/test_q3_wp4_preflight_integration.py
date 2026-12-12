@@ -391,5 +391,5 @@ def test_wp4_unknown_cost_bound_groq(tmp_path: Path) -> None:
         repo_root=repo,
         strict_empirical=True,
     )
-    assert any(i.code == "cost_bound_unresolved" for i in r.issues)
+    assert any(i.code == "financial_bounds_not_authorized" for i in r.issues)
     assert all(cb.dispatch_allowed is False for cb in r.cost_bounds)
