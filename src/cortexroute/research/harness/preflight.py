@@ -37,11 +37,15 @@ from cortexroute.research.schemas.manifest import ExperimentManifest
 from cortexroute.research.storage import EvidenceStorageError, validate_external_evidence_dir
 
 INITIAL_RESEARCH_ALLOWLIST: frozenset[str] = frozenset(
-    {"ollama/llama3.2:latest", "ollama/phi4-mini:latest", "groq/openai/gpt-oss-20b"}
+    {
+        "ollama/llama3.2:latest",
+        "ollama/phi4-mini:latest",
+        "ollama/qwen3:8b",
+        "groq/openai/gpt-oss-20b",
+    }
 )
 DEFERRED_MODELS: frozenset[str] = frozenset(
     {
-        "ollama/qwen3:8b",
         "gemini/gemini-3.5-flash-lite",
         "openrouter/google/gemma-4-26b-a4b-it:free",
     }
@@ -98,13 +102,24 @@ def assess_cost_bound(*, provider: ProviderName, model_key: str) -> CostBoundAss
         return CostBoundAssessment(
             provider=provider,
             model_key=model_key,
-            kind=CostBoundKind.UNKNOWN_OR_UNRESOLVED,
+            kind=CostBoundKind.CONSERVATIVE_ENGINEERING_ESTIMATE,
             dispatch_allowed=False,
             reason=(
-                "Groq cost bound unresolved: character/token heuristics and low reasoning effort "
-                "are not guaranteed upper bounds. Fail closed."
+                "Groq cost can be estimated from documented per-token pricing and "
+                "enforced max_output_tokens, but this is a conservative engineering "
+                "estimate only (not a provider-enforced per-request cap; monthly spend "
+                "limits are delayed/org-wide and may allow small overrun). Defensible "
+                "provider-enforced per-request financial bound is unresolved. Fail closed."
             ),
-            details={"blocker": "groq_cost_bound_unresolved"},
+            details={
+                "blocker": "groq_financial_bound_unresolved",
+                "pricing_usd_per_million_input": "0.17",
+                "pricing_usd_per_million_output": "0.36",
+                "cached_input_usd_per_million": "0.09",
+                "pricing_source": (
+                    "https://console.groq.com/docs/models (openai/gpt-oss-20b, verified 2026-12-12)"
+                ),
+            },
         )
     return CostBoundAssessment(
         provider=provider,
@@ -217,6 +232,15 @@ def run_offline_preflight(
         assessment = assess_cost_bound(provider=provider, model_key=model)
         cost_bounds.append(assessment)
         if assessment.kind == CostBoundKind.UNKNOWN_OR_UNRESOLVED:
+            issues.append(
+                _issue(
+                    "error",
+                    "cost_bound_unresolved",
+                    f"{model}: {assessment.reason}",
+                )
+            )
+        if assessment.kind == CostBoundKind.CONSERVATIVE_ENGINEERING_ESTIMATE:
+            # Conservative estimate is not a defensible provider-enforced per-request cap.
             issues.append(
                 _issue(
                     "error",

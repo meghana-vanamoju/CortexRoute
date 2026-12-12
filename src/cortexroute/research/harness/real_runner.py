@@ -41,7 +41,7 @@ from cortexroute.research.harness.manifest_binding import (
     load_and_validate_bound_inputs,
     sha256_file,
 )
-from cortexroute.research.harness.readiness import assess_provider_readiness
+from cortexroute.research.harness.readiness import ReadinessClass, assess_provider_readiness
 from cortexroute.research.harness.real_authorization import (
     ResearchRealExecutionAuthorization,
     validate_real_authorization_for_manifest,
@@ -83,6 +83,39 @@ class RealRunnerBlocked(RealRunnerError):
 
 
 @dataclass(frozen=True)
+class _ModelExecutionCap:
+    max_context_tokens: int
+    max_output_tokens: int
+    timeout_seconds: float
+    min_available_ram_bytes: int
+    max_swap_growth_bytes: int
+    keep_alive: int
+    think: bool | None
+
+
+_MODEL_EXECUTION_CAPS: dict[str, _ModelExecutionCap] = {
+    "ollama/llama3.2:latest": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=512,
+        timeout_seconds=120.0,
+        min_available_ram_bytes=4 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=None,
+    ),
+    "ollama/qwen3:8b": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=256,
+        timeout_seconds=180.0,
+        min_available_ram_bytes=8 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=False,
+    ),
+}
+
+
+@dataclass(frozen=True)
 class RealTransportRequest:
     observation_id: str
     experiment_id: str
@@ -94,6 +127,9 @@ class RealTransportRequest:
     prompt: str
     max_output_tokens: int
     timeout_seconds: float
+    context_limit: int = 2048
+    keep_alive: int | str | None = None
+    think: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +162,21 @@ class OfflineTestTransportBase:
 
     __cortexroute_offline_test_transport__ = True
     is_offline_test_transport = True
+
+    def send(self, request: RealTransportRequest) -> RealTransportResponse:  # pragma: no cover
+        raise NotImplementedError
+
+
+class ControlledRealTransportBase:
+    """Internally controlled real transport base.
+
+    Real dispatch remains disabled unless RealEmpiricalRunner is explicitly
+    constructed with allow_real_dispatch=True and a valid real authorization is
+    present. Only closed provider/model/endpoint transports may subclass this.
+    """
+
+    __cortexroute_controlled_real_transport__ = True
+    is_controlled_real_transport = True
 
     def send(self, request: RealTransportRequest) -> RealTransportResponse:  # pragma: no cover
         raise NotImplementedError
@@ -171,6 +222,7 @@ class RealEmpiricalRunner:
         cancel_check: Callable[[], bool] | None = None,
         runner_code_identity: str | None = None,
         runner_config_identity: str | None = None,
+        allow_real_dispatch: bool = False,
     ) -> None:
         self.manifest = manifest
         self.binding = binding
@@ -188,6 +240,7 @@ class RealEmpiricalRunner:
         self.cancel_check = cancel_check or (lambda: False)
         self.runner_code_identity = runner_code_identity
         self.runner_config_identity = runner_config_identity
+        self.allow_real_dispatch = allow_real_dispatch
 
     def _now(self) -> datetime:
         return self.clock()
@@ -197,19 +250,33 @@ class RealEmpiricalRunner:
         msg = str(exc).lower()
         return "anchor" in msg or "integrity" in msg
 
-    def _require_offline_test_transport(self) -> OfflineTestTransportBase:
+    def _require_controlled_transport(
+        self,
+    ) -> OfflineTestTransportBase | ControlledRealTransportBase:
         if self.transport is None:
             raise RealRunnerBlocked("No transport provided; real dispatch hard-disabled")
-        if not isinstance(self.transport, OfflineTestTransportBase):
-            raise RealRunnerBlocked(
-                "Only internally controlled offline test transports are allowed"
-            )
-        if not bool(getattr(type(self.transport), "__cortexroute_offline_test_transport__", False)):
-            raise RealRunnerBlocked(
-                "Only internally controlled offline test transports are allowed"
-            )
-        # Hard-disable normal runtime dispatch: no real transport implementation exists here.
-        return self.transport
+        if isinstance(self.transport, OfflineTestTransportBase):
+            if not bool(
+                getattr(type(self.transport), "__cortexroute_offline_test_transport__", False)
+            ):
+                raise RealRunnerBlocked(
+                    "Only internally controlled offline test transports are allowed"
+                )
+            return self.transport
+        if isinstance(self.transport, ControlledRealTransportBase):
+            if not self.allow_real_dispatch:
+                raise RealRunnerBlocked(
+                    "Real dispatch hard-disabled; allow_real_dispatch must be explicitly enabled"
+                )
+            if not bool(
+                getattr(type(self.transport), "__cortexroute_controlled_real_transport__", False)
+            ):
+                raise RealRunnerBlocked("Only internally controlled real transports are allowed")
+            return self.transport
+        raise RealRunnerBlocked(
+            "Only internally controlled offline test or explicitly enabled real "
+            "transports are allowed"
+        )
 
     def _evidence_dir(self) -> Path:
         return self.evidence_root / self.manifest.experiment_id
@@ -344,23 +411,46 @@ class RealEmpiricalRunner:
         for model in self.manifest.allowed_models:
             provider = ProviderName(model.split("/", 1)[0])
             assessment = assess_provider_readiness(provider=provider, model_key=model)
-            if (
-                assessment.readiness.value
-                in {
-                    "financial_bound_unresolved",
-                    "hardware_resource_deferred",
-                    "provider_availability_deferred",
-                    "operational_prerequisites_unresolved",
-                }
-                and model != "ollama/llama3.2:latest"
-            ):
-                raise RealRunnerBlocked(f"Model not eligible: {model}: {assessment.reason}")
-            if model != "ollama/llama3.2:latest":
-                raise RealRunnerBlocked(f"Model not supported in initial architecture: {model}")
-        # Groq unresolved always blocked; Ollama local billing N/A but bounds/flags still required.
-        for model in self.manifest.allowed_models:
-            if model.startswith("groq/"):
-                raise RealRunnerBlocked("Groq financial bound unresolved - dispatch blocked")
+            is_offline = isinstance(self.transport, OfflineTestTransportBase)
+            if is_offline:
+                # Offline controlled test transports: only explicitly supported local models.
+                if model not in {"ollama/llama3.2:latest", "ollama/qwen3:8b"}:
+                    raise RealRunnerBlocked(
+                        f"Model not supported in offline controlled test: {model}"
+                    )
+            else:
+                # Controlled real dispatch: only explicitly allowlisted providers/models.
+                if model not in {
+                    "ollama/llama3.2:latest",
+                    "ollama/qwen3:8b",
+                    "groq/openai/gpt-oss-20b",
+                }:
+                    raise RealRunnerBlocked(
+                        f"Model not supported for controlled real execution: {model}"
+                    )
+                if assessment.readiness in {
+                    ReadinessClass.HARDWARE_RESOURCE_DEFERRED,
+                    ReadinessClass.PROVIDER_AVAILABILITY_DEFERRED,
+                }:
+                    raise RealRunnerBlocked(f"Model not eligible: {model}: {assessment.reason}")
+                if model.startswith("groq/"):
+                    # Groq remains fail-closed: no defensible provider-enforced per-request
+                    # financial bound is established (monthly spend limits are delayed/org-wide).
+                    raise RealRunnerBlocked(
+                        "Groq financial bound unresolved - dispatch blocked (conservative estimate "
+                        "is not a defensible provider-enforced per-request cap)"
+                    )
+                if (
+                    model.startswith("ollama/")
+                    and assessment.readiness == ReadinessClass.OFFLINE_IMPLEMENTATION_READY
+                ):
+                    # Allowed only with explicit real dispatch + valid authorization/preflight.
+                    pass
+        # preserve explicit Groq block for offline-test transports
+        if isinstance(self.transport, OfflineTestTransportBase):
+            for model in self.manifest.allowed_models:
+                if model.startswith("groq/"):
+                    raise RealRunnerBlocked("Groq financial bound unresolved - dispatch blocked")
         # Resource policy defaults (offline-tested, not owner-approved operational limits)
         # Evidence root
         validate_external_evidence_dir(self.evidence_root, repo_root=self.repo_root, create=False)
@@ -376,6 +466,25 @@ class RealEmpiricalRunner:
             raise RealRunnerBlocked("Unsupported required_integrity_mode")
         if not self.authorization.integrity_trust_acceptance:
             raise RealRunnerBlocked("Missing integrity trust acceptance")
+        # Model-specific execution ceilings (defense-in-depth; also enforced at send time).
+        for model in self.manifest.allowed_models:
+            caps = _MODEL_EXECUTION_CAPS.get(model)
+            if caps is None:
+                if model.startswith("groq/"):
+                    continue
+                raise RealRunnerBlocked(f"No execution caps for model: {model}")
+            if self.authorization.max_output_tokens > caps.max_output_tokens:
+                raise RealRunnerBlocked("Authorization max_output_tokens exceeds model ceiling")
+            if self.authorization.max_context_tokens > caps.max_context_tokens:
+                raise RealRunnerBlocked("Authorization max_context_tokens exceeds model ceiling")
+            if self.authorization.timeout_seconds > caps.timeout_seconds:
+                raise RealRunnerBlocked("Authorization timeout_seconds exceeds model ceiling")
+            if self.authorization.resource_min_available_ram_bytes < caps.min_available_ram_bytes:
+                raise RealRunnerBlocked(
+                    "Authorization min_available_ram_bytes below model requirement"
+                )
+            if self.authorization.resource_max_swap_growth_bytes > caps.max_swap_growth_bytes:
+                raise RealRunnerBlocked("Authorization max_swap_growth_bytes exceeds model ceiling")
         # Bindings and actual inputs
         load_and_validate_bound_inputs(
             manifest=self.manifest, binding=self.binding, base_dir=self.dataset_base_dir
@@ -446,7 +555,7 @@ class RealEmpiricalRunner:
 
     def _invoke_transport_monitored(
         self,
-        transport: OfflineTestTransportBase,
+        transport: OfflineTestTransportBase | ControlledRealTransportBase,
         req: RealTransportRequest,
         policy_res: RealResourcePolicy,
     ) -> tuple[RealTransportResponse | None, LinuxProcResourceMonitor, bool, str | None]:
@@ -556,7 +665,18 @@ class RealEmpiricalRunner:
         return resp, monitor, invocation_observed, err
 
     def run(self) -> RealRunnerSummary:
-        transport = self._require_offline_test_transport()
+        transport = self._require_controlled_transport()
+        is_offline_transport = isinstance(transport, OfflineTestTransportBase)
+        success_evidence = (
+            ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST
+            if is_offline_transport
+            else ObservationEvidenceClass.INFERENCE_OBSERVED
+        )
+        failure_evidence = (
+            ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST
+            if is_offline_transport
+            else ObservationEvidenceClass.FAILED_REAL_ATTEMPT
+        )
         # Step 1-4
         policy = AccountingPolicyBinding.from_authorization(
             manifest=self.manifest, binding=self.binding, authorization=self.authorization
@@ -606,7 +726,11 @@ class RealEmpiricalRunner:
                         is_warmup=item.is_warmup,
                         from_state=None,
                         to_state=AttemptReservationState.RESERVED,
-                        reserved_cost_usd="0.000000",
+                        reserved_cost_usd=(
+                            self.authorization.per_request_cost_ceiling_usd
+                            if item.model_key.startswith("groq/")
+                            else "0.000000"
+                        ),
                         committed_estimated_cost_usd="0.000000",
                         note="stage:reserved",
                     )
@@ -674,6 +798,37 @@ class RealEmpiricalRunner:
                         for p in self.authorization.allowed_provider_model_pairs
                         if p.model_key == item.model_key
                     )
+                    model_caps = _MODEL_EXECUTION_CAPS.get(item.model_key)
+                    if model_caps is None:
+                        raise RealRunnerBlocked(f"No execution caps for model: {item.model_key}")
+                    if self.authorization.max_output_tokens > model_caps.max_output_tokens:
+                        raise RealRunnerBlocked(
+                            "Authorization max_output_tokens exceeds model ceiling"
+                        )
+                    if self.authorization.max_context_tokens > model_caps.max_context_tokens:
+                        raise RealRunnerBlocked(
+                            "Authorization max_context_tokens exceeds model ceiling"
+                        )
+                    if self.authorization.timeout_seconds > model_caps.timeout_seconds:
+                        raise RealRunnerBlocked(
+                            "Authorization timeout_seconds exceeds model ceiling"
+                        )
+                    if (
+                        self.authorization.resource_min_available_ram_bytes
+                        < model_caps.min_available_ram_bytes
+                    ):
+                        raise RealRunnerBlocked(
+                            "Authorization min_available_ram_bytes below model requirement"
+                        )
+                    if (
+                        self.authorization.resource_max_swap_growth_bytes
+                        > model_caps.max_swap_growth_bytes
+                    ):
+                        raise RealRunnerBlocked(
+                            "Authorization max_swap_growth_bytes exceeds model ceiling"
+                        )
+                    effective_max_output_tokens = self.authorization.max_output_tokens
+                    effective_timeout_seconds = self.authorization.timeout_seconds
                     req = RealTransportRequest(
                         observation_id=item.observation_id,
                         experiment_id=self.manifest.experiment_id,
@@ -683,15 +838,18 @@ class RealEmpiricalRunner:
                         provider_model_id=pin.provider_model_id,
                         endpoint=pin.endpoint,
                         prompt=item.query_text,
-                        max_output_tokens=min(self.authorization.max_output_tokens, 256),
-                        timeout_seconds=min(self.authorization.timeout_seconds, 120.0),
+                        max_output_tokens=effective_max_output_tokens,
+                        timeout_seconds=effective_timeout_seconds,
+                        context_limit=self.authorization.max_context_tokens,
+                        keep_alive=model_caps.keep_alive,
+                        think=model_caps.think,
                     )
                     policy_res = RealResourcePolicy(
                         min_available_ram_bytes=self.authorization.resource_min_available_ram_bytes,
                         max_swap_growth_bytes=self.authorization.resource_max_swap_growth_bytes,
                         max_context_tokens=self.authorization.max_context_tokens,
-                        max_output_tokens=self.authorization.max_output_tokens,
-                        timeout_seconds=self.authorization.timeout_seconds,
+                        max_output_tokens=effective_max_output_tokens,
+                        timeout_seconds=effective_timeout_seconds,
                     )
                     start = self._now()
                     resp, monitor, invocation_observed, invoke_err = (
@@ -753,9 +911,7 @@ class RealEmpiricalRunner:
                             "model_key": item.model_key,
                             "provider": item.provider.value,
                             "execution_mode": EvidenceMode.REAL.value,
-                            "evidence_provenance": (
-                                ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST.value
-                            ),
+                            "evidence_provenance": failure_evidence.value,
                             "failure_class": failure_class.value,
                             "invocation_provenance": provenance.value,
                             "success": False,
@@ -805,7 +961,7 @@ class RealEmpiricalRunner:
                             requested_model_key=item.model_key,
                             requested_provider=item.provider,
                             execution_mode=EvidenceMode.REAL,
-                            evidence_class=ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST,
+                            evidence_class=failure_evidence,
                             started_at_utc=start,
                             ended_at_utc=end_ts,
                             usage=TokenUsage(),
@@ -979,7 +1135,9 @@ class RealEmpiricalRunner:
                         "model_key": item.model_key,
                         "provider": item.provider.value,
                         "execution_mode": EvidenceMode.REAL.value,
-                        "evidence_provenance": ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST.value,  # noqa: E501
+                        "evidence_provenance": (
+                            success_evidence if resp.success else failure_evidence
+                        ).value,
                         "failure_class": resp_failure_class.value if resp_failure_class else None,
                         "invocation_provenance": provenance.value,
                         "success": resp.success,
@@ -1039,7 +1197,7 @@ class RealEmpiricalRunner:
                         actual_served_model_id=resp.actual_model_id,
                         model_digest=resp.model_digest,
                         execution_mode=EvidenceMode.REAL,
-                        evidence_class=ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST,
+                        evidence_class=success_evidence if resp.success else failure_evidence,
                         started_at_utc=start,
                         ended_at_utc=end_ts,
                         end_to_end_latency_ms=resp.latency_ms,

@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "snapshot_version": "v2",
+  "generated_at": "2026-12-12",
+  "max_age_days": 90,
+  "entries": [
+    {
+      "provider": "openrouter",
+      "model_key": "openrouter/google/gemma-4-26b-a4b-it:free",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": "0",
+      "output_price_per_1m_usd": "0",
+      "price_status": "published-zero",
+      "source_url": "https://openrouter.ai/api/v1/models",
+      "verified_at": "2026-12-01",
+      "evidence_class": "documentation-verified",
+      "notes": "Carried forward from v1 (not re-verified 2026-12-12). Official OpenRouter catalog/endpoint metadata: google/gemma-4-26b-a4b-it:free prompt=0 completion=0. Pinned upstream google-ai-studio with allow_fallbacks disabled."
+    },
+    {
+      "provider": "gemini",
+      "model_key": "gemini/gemini-3.5-flash-lite",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": "0.30",
+      "output_price_per_1m_usd": "2.50",
+      "price_status": "published",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "verified_at": "2026-12-01",
+      "evidence_class": "documentation-verified",
+      "notes": "Carried forward from v1 (not re-verified 2026-12-12). Official Gemini pricing: Standard text input $0.30/1M, output (incl. thinking tokens) $2.50/1M. Free tier available."
+    },
+    {
+      "provider": "groq",
+      "model_key": "groq/openai/gpt-oss-20b",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": "0.17",
+      "output_price_per_1m_usd": "0.36",
+      "price_status": "published",
+      "source_url": "https://console.groq.com/docs/models",
+      "verified_at": "2026-12-12",
+      "evidence_class": "documentation-verified",
+      "notes": "Verified 2026-12-12 from Groq model/docs pages: openai/gpt-oss-20b input $0.17/1M, cached input $0.09/1M (not modeled in schema), output $0.36/1M. v1 entry ($0.075/$0.30, 2026-12-01) preserved for historical evidence."
+    },
+    {
+      "provider": "groq",
+      "model_key": "groq/openai/gpt-oss-120b",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": "0.15",
+      "output_price_per_1m_usd": "0.60",
+      "price_status": "published",
+      "source_url": "https://console.groq.com/docs/models",
+      "verified_at": "2026-12-01",
+      "evidence_class": "documentation-verified",
+      "notes": "Carried forward from v1 (not re-verified 2026-12-12)."
+    },
+    {
+      "provider": "groq",
+      "model_key": "groq/llama-3.1-8b-instant",
+      "currency": "USD",
+      "units": "per_1m_tokens",
+      "input_price_per_1m_usd": null,
+      "output_price_per_1m_usd": null,
+      "price_status": "not-publicly-listed",
+      "source_url": "https://console.groq.com/docs/models",
+      "verified_at": "2026-12-01",
+      "evidence_class": "documentation-unavailable",
+      "notes": "Carried forward from v1 (not re-verified 2026-12-12)."
+    }
+  ]
+}

@@ -22,8 +22,9 @@ def test_wp5_ollama_local_billing_not_applicable() -> None:
 
 def test_wp5_groq_fail_closed() -> None:
     a = assess_cost_bound(provider=ProviderName.GROQ, model_key="groq/openai/gpt-oss-20b")
-    assert a.kind == CostBoundKind.UNKNOWN_OR_UNRESOLVED
+    assert a.kind == CostBoundKind.CONSERVATIVE_ENGINEERING_ESTIMATE
     assert a.dispatch_allowed is False
+    assert a.details["blocker"] == "groq_financial_bound_unresolved"
 
 
 def test_wp5_deferred_models_not_dispatchable() -> None:

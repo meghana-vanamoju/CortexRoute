@@ -1,0 +1,70 @@
+# Stage 4B.4 Local Verification Readiness (Engineering)
+
+Status: engineering readiness artifact only. No actual inference executed. No real authorization artifacts created.
+
+## Primary local-only model pair (authorized for engineering support)
+
+- `ollama/llama3.2:latest` (local Ollama, no API billing)
+- `ollama/qwen3:8b` (local Ollama, no API billing)
+
+Sequential execution only (`concurrency=1`). One model at a time. No parallel model load.
+
+Cloud providers remain fail-closed: Groq (financial bound unresolved), Gemini (deferred/financial bound unresolved), OpenRouter (availability deferred).
+
+## Comparative methodology (local-only)
+
+Record per observation: response text/ref, query intent/complexity, wall/transport latency, prompt/completion token usage (when reported), resource-min-available-RAM and max-swap-growth, failure/uncertainty class, served model identity, config hash.
+
+Both models have no external API billing. Do **not** claim zero computational/electricity cost, measured energy savings, or cloud API cost savings from local-only evidence.
+
+Verification requests are not measured pilot observations.
+
+## Model-specific execution ceilings (code-enforced)
+
+| Field | llama3.2:latest | qwen3:8b |
+|---|---:|---:|
+| Endpoint | `http://127.0.0.1:11434/api/generate` | same |
+| max context (`num_ctx`) | <= 2048 | <= 2048 |
+| max output (`num_predict`) | <= 512 | <= 256 |
+| timeout | <= 120s | <= 180s |
+| min available RAM | >= 4096 MiB | >= 8192 MiB |
+| max swap growth | <= 512 MiB | <= 512 MiB |
+| keep_alive | 0 | 0 |
+| think | not sent | false (explicit) |
+
+Safety ceilings are not pilot generation budgets.
+
+## Proposed verification scopes (not authorized)
+
+### Scope A — llama3.2:latest
+- 1 request, 0 warmup, prompt: `Reply with the word OK only.`
+- context 2048, output 32, timeout 120s, min RAM 4096 MiB, max swap growth 512 MiB, concurrency 1, keep_alive 0.
+- Pin exact model digest at authorization time.
+
+### Scope B — qwen3:8b
+- 1 request, 0 warmup, prompt: `Reply with the word OK only.`
+- context 2048, output 64, timeout 180s, min RAM 8192 MiB, max swap growth 512 MiB, concurrency 1, keep_alive 0, think=false.
+- Pin exact model digest at authorization time.
+- Run only when no other model loaded (`ollama ps` empty) and RAM preconditions satisfied.
+
+For both: approved private evidence root; manifest/binding/report/accounting SHA pins; runner code/config identity; anchored integrity acceptance; short expiry; stop on mismatch/timeout/resource pressure/uncertainty/missing usage.
+
+## Exact supported workflow (programmatic; no active auth created)
+
+1. Freeze/identify approved dataset refs and compute SHA256s (`sha256_file` / binding checksums).
+2. Build `ExperimentManifest` (REAL mode, allowlisted model, limits, no retries/fallback).
+3. Build `ExperimentInputBinding` for approved dataset/report and verify with `load_and_validate_bound_inputs`.
+4. Build `AccountingPolicyBinding` from authorization fields; initialize ledger+integrity anchor in approved private evidence root.
+5. Build `ResearchRealExecutionAuthorization` (exact hashes/root/digest/endpoint/model caps/expiry/operator confirmation token) — requires genuine owner approval; do not create without it.
+6. Run offline preflight (`run_offline_preflight`) with the real manifest/binding/root/pricing/ledger refs as applicable; require `ok=True`.
+7. Construct `RealEmpiricalRunner` with `OllamaControlledTransport()`, `allow_real_dispatch=True` (only after auth), runner identities, and approved evidence root.
+8. Execute only after owner authorization is present and preconditions pass. Treat any uncertain state as blocking.
+
+No CLI command currently wraps this end-to-end real execution path; use the harness modules above.
+
+## Known limitations / blockers
+
+- Runner-integration test matrix is not exhaustive (timeout/cancel/resource-pressure/uncertain/publish-failure/auth-mismatch matrix incomplete).
+- Resource monitor uses configured min-available-RAM threshold as both admission and runtime floor; for qwen on 15GiB machines this may fail-closed during loading (safe, but may block verification). Do not lower without measured evidence.
+- Comparative pilot generation budget (common output cap / truncation policy) not finalized; unequal safety ceilings (512 vs 256) may bias task completion and must be resolved before measured pilot.
+- No actual model verification/inference evidence exists.
