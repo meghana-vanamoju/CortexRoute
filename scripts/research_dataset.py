@@ -21,6 +21,7 @@ from cortexroute.research.dataset.tooling import (  # noqa: E402
     write_template_csv,
     write_validation_outputs,
 )
+from cortexroute.research.schemas.provenance import PilotProvenanceMode  # noqa: E402
 
 
 def cmd_template(args: argparse.Namespace) -> int:
@@ -47,6 +48,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
         annotations_path=Path(args.annotations),
         dataset_version=args.dataset_version,
         duplicate_reviews_path=Path(args.duplicate_reviews) if args.duplicate_reviews else None,
+        strict_pilot=args.strict_pilot,
+        pilot_provenance=(
+            PilotProvenanceMode(args.pilot_provenance) if args.pilot_provenance else None
+        ),
+        provenance_record_path=(Path(args.provenance_record) if args.provenance_record else None),
     )
     report_path = Path(args.report_out)
     review_path = Path(args.duplicate_reviews_out) if args.duplicate_reviews_out else None
@@ -109,6 +115,22 @@ def main() -> int:
     p.add_argument("--report-out", required=True)
     p.add_argument("--duplicate-reviews", default=None)
     p.add_argument("--duplicate-reviews-out", default=None)
+    p.add_argument(
+        "--strict-pilot",
+        action="store_true",
+        help="Enforce the fixed 8x3 pilot dataset contract (human-authored by default)",
+    )
+    p.add_argument(
+        "--pilot-provenance",
+        choices=[m.value for m in PilotProvenanceMode],
+        default=None,
+        help="Declared pilot authorship mode; requires --strict-pilot",
+    )
+    p.add_argument(
+        "--provenance-record",
+        default=None,
+        help="Path to the explicit AI-assisted provenance record (JSON)",
+    )
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=cmd_validate)
 

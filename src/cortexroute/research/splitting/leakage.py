@@ -17,6 +17,22 @@ class LeakageFinding:
     severity: str
     message: str
     query_ids: tuple[str, ...] = ()
+    # Content-bound identity for review decisions. ``None`` for findings that
+    # cannot be bound to query text (for example split-level leakage).
+    fingerprint: str | None = None
+
+
+def _finding_fingerprint(kind: str, query_ids: tuple[str, ...], texts: dict[str, str]) -> str:
+    h = hashlib.sha256()
+    h.update(kind.encode("utf-8"))
+    for query_id in sorted(query_ids):
+        h.update(b"\0")
+        h.update(query_id.encode("utf-8"))
+        h.update(b"\0")
+        h.update(
+            hashlib.sha256(texts.get(query_id, "").encode("utf-8")).hexdigest().encode("ascii")
+        )
+    return h.hexdigest()
 
 
 def normalize_text(text: str) -> str:
@@ -45,6 +61,7 @@ def find_duplicates(
     queries: list[BenchmarkQuery], *, near_threshold: float = 0.9
 ) -> list[LeakageFinding]:
     findings: list[LeakageFinding] = []
+    texts = {q.query_id: q.query_text for q in queries}
     by_exact: dict[str, list[str]] = defaultdict(list)
     by_norm: dict[str, list[str]] = defaultdict(list)
     for q in queries:
@@ -52,19 +69,26 @@ def find_duplicates(
         by_norm[normalize_text(q.query_text)].append(q.query_id)
     for ids in by_exact.values():
         if len(ids) > 1:
+            sorted_ids = tuple(sorted(ids))
             findings.append(
                 LeakageFinding(
-                    "exact_duplicate", "error", "Exact duplicate query text", tuple(sorted(ids))
+                    "exact_duplicate",
+                    "error",
+                    "Exact duplicate query text",
+                    sorted_ids,
+                    _finding_fingerprint("exact_duplicate", sorted_ids, texts),
                 )
             )
     for ids in by_norm.values():
         if len(ids) > 1:
+            sorted_ids = tuple(sorted(set(ids)))
             findings.append(
                 LeakageFinding(
                     "normalized_duplicate",
                     "error",
                     "Normalized duplicate query text",
-                    tuple(sorted(set(ids))),
+                    sorted_ids,
+                    _finding_fingerprint("normalized_duplicate", sorted_ids, texts),
                 )
             )
 
@@ -75,12 +99,14 @@ def find_duplicates(
         for b in ids[i + 1 :]:
             sim = jaccard(ngrams[a], ngrams[b])
             if sim >= near_threshold:
+                pair = (a, b)
                 findings.append(
                     LeakageFinding(
                         "near_duplicate_candidate",
                         "warning",
                         f"High n-gram similarity {sim:.3f}; researcher review required",
-                        (a, b),
+                        pair,
+                        _finding_fingerprint("near_duplicate_candidate", pair, texts),
                     )
                 )
     return findings

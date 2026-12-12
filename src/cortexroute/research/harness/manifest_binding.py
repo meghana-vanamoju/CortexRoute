@@ -96,6 +96,20 @@ class DatasetProvenance(ResearchStrictModel):
             raise ValueError("synthetic_fixture provenance must be marked synthetic_fixture")
         if self.declared_source_type is SourceType.HUMAN_AUTHORED and not self.human_authored:
             raise ValueError("human_authored provenance must be marked human_authored")
+        # Reciprocal flags: a provenance declaration may not be paired with a
+        # contradictory boolean. AI-assisted drafts and human-approved
+        # AI-assisted content are never human-authored or synthetic fixtures.
+        if self.synthetic_fixture and self.declared_source_type is not (
+            SourceType.SYNTHETIC_FIXTURE
+        ):
+            raise ValueError("synthetic_fixture flag requires synthetic_fixture provenance")
+        if self.human_authored and self.declared_source_type is not SourceType.HUMAN_AUTHORED:
+            raise ValueError("human_authored flag requires human_authored provenance")
+        if self.declared_source_type in (
+            SourceType.AI_ASSISTED_DRAFT,
+            SourceType.HUMAN_APPROVED,
+        ) and (self.human_authored or self.synthetic_fixture):
+            raise ValueError("AI-assisted provenance cannot be human-authored or synthetic")
         return self
 
 
@@ -261,6 +275,45 @@ def _load_duplicate_reviews(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _validate_authorship_approval(
+    *,
+    report: DatasetValidationReport,
+    q_file_sha: str,
+    a_file_sha: str,
+) -> None:
+    """Require content-bound human approval evidence for HUMAN_APPROVED data."""
+
+    checks = report.checks or {}
+    status = checks.get("authorship_status")
+    if status == "unapproved_ai_assisted_draft":
+        raise ManifestBindingError("AI-assisted draft is not approved for empirical execution")
+    approval = checks.get("authorship_approval")
+    if not isinstance(approval, dict):
+        raise ManifestBindingError("Human-approved dataset requires authorship approval evidence")
+    if approval.get("decision") != "approved":
+        raise ManifestBindingError("Authorship approval decision is not approved")
+    if approval.get("ai_assisted") is not True:
+        raise ManifestBindingError("Authorship approval must identify AI-assisted content")
+    if approval.get("human_authored") is not False:
+        raise ManifestBindingError("AI-assisted content must not claim human authorship")
+    if not str(approval.get("reviewer") or "").strip():
+        raise ManifestBindingError("Authorship approval requires a reviewer identifier")
+    for field in ("reviewed_at_utc", "approved_at_utc"):
+        raw = approval.get(field)
+        if not isinstance(raw, str) or not raw.strip():
+            raise ManifestBindingError(f"Authorship approval requires {field}")
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ManifestBindingError(f"Authorship approval {field} is malformed") from exc
+        if parsed.utcoffset() is None:
+            raise ManifestBindingError(f"Authorship approval {field} must be timezone-aware")
+    if approval.get("query_dataset_sha256") != q_file_sha:
+        raise ManifestBindingError("Authorship approval does not bind the query dataset")
+    if approval.get("annotation_dataset_sha256") != a_file_sha:
+        raise ManifestBindingError("Authorship approval does not bind the annotation dataset")
+
+
 def _validate_strict_report_binding(
     *,
     report: DatasetValidationReport,
@@ -346,6 +399,13 @@ def _validate_strict_report_binding(
             binding.dataset_provenance.human_authored
         ):
             raise ManifestBindingError("Validation report provenance metadata mismatch")
+        declared = prov.get("declared_source_type")
+        if declared is not None and str(declared) != (
+            binding.dataset_provenance.declared_source_type.value
+        ):
+            raise ManifestBindingError("Validation report declared source type mismatch")
+    if report_checks.get("authorship_status") == "unapproved_ai_assisted_draft":
+        raise ManifestBindingError("Validation report describes an unapproved AI-assisted draft")
     sens = report_checks.get("sensitivity_review")
     if isinstance(sens, dict) and sens.get("status") == "fail":
         raise ManifestBindingError("Validation report sensitivity review inconsistent")
@@ -357,6 +417,8 @@ def load_and_validate_bound_inputs(
     binding: ExperimentInputBinding,
     base_dir: Path,
     strict_report_binding: bool = False,
+    allow_ai_assisted_draft: bool = False,
+    allow_human_approved_ai: bool = False,
 ) -> ValidatedInputSnapshot:
     if binding.manifest_sha256 != manifest.checksum_sha256:
         raise ManifestBindingError("Manifest checksum mismatch")
@@ -397,6 +459,28 @@ def load_and_validate_bound_inputs(
         if any(q.source_type is not SourceType.HUMAN_AUTHORED for q in queries):
             raise ManifestBindingError("Human-authored binding contains non-human-authored query")
 
+    declared_source = binding.dataset_provenance.declared_source_type
+    if declared_source is SourceType.AI_ASSISTED_DRAFT:
+        if not allow_ai_assisted_draft:
+            raise ManifestBindingError(
+                "AI-assisted drafts are not eligible for empirical execution"
+            )
+        if any(q.source_type is not SourceType.AI_ASSISTED_DRAFT for q in queries):
+            raise ManifestBindingError("AI-assisted draft binding contains non-draft query")
+    if declared_source is SourceType.HUMAN_APPROVED:
+        if not allow_human_approved_ai:
+            raise ManifestBindingError(
+                "Human-approved AI-assisted data requires an explicit approval binding"
+            )
+        if any(q.source_type is not SourceType.HUMAN_APPROVED for q in queries):
+            raise ManifestBindingError(
+                "Human-approved binding contains unapproved query source type"
+            )
+        if not binding.validation_report_path:
+            raise ManifestBindingError(
+                "Human-approved AI-assisted dataset requires a bound validation report"
+            )
+
     report: DatasetValidationReport | None = None
     report_sha: str | None = None
     if binding.validation_report_path:
@@ -428,6 +512,16 @@ def load_and_validate_bound_inputs(
                     raise ManifestBindingError("Validation report annotation checksum mismatch")
     elif strict_report_binding:
         raise ManifestBindingError("Validation report required for strict empirical preflight")
+
+    if report is not None:
+        if (report.checks or {}).get("authorship_status") == "unapproved_ai_assisted_draft":
+            raise ManifestBindingError(
+                "Validation report describes an unapproved AI-assisted draft"
+            )
+        if declared_source is SourceType.HUMAN_APPROVED:
+            _validate_authorship_approval(
+                report=report, q_file_sha=q_file_sha, a_file_sha=a_file_sha
+            )
 
     reviews: tuple[dict[str, Any], ...] = ()
     reviews_sha: str | None = None

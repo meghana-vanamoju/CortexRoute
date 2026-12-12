@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cortexroute.research.dataset.checksums import file_sha256
 from cortexroute.research.dataset.io_jsonl import read_jsonl
 from cortexroute.research.dataset.validation import (
     build_validation_report,
@@ -26,10 +27,22 @@ from cortexroute.research.schemas.common import (
     SensitivityClass,
     SourceType,
 )
+from cortexroute.research.schemas.provenance import (
+    PilotProvenanceMode,
+    ProvenancePolicyError,
+    approval_report_checks,
+    expected_source_type,
+    load_pilot_provenance,
+    provenance_report_checks,
+    validate_pilot_provenance,
+)
 from cortexroute.research.schemas.query import BenchmarkQuery
-from cortexroute.research.schemas.report import DatasetValidationReport
+from cortexroute.research.schemas.report import DatasetValidationReport, ValidationIssue
 from cortexroute.research.splitting.group_split import split_queries
 from cortexroute.research.splitting.leakage import LeakageFinding, find_duplicates
+
+STRICT_PILOT_QUERY_COUNT = 24
+STRICT_PILOT_ANNOTATION_COUNT = 24
 
 TEMPLATE_COLUMNS = [
     "query_id",
@@ -105,7 +118,6 @@ def generate_annotation_id(query_id: str, annotation_version: str) -> str:
 
 def blank_template_rows(dataset_version: str = "pilot-v1") -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
-    now = datetime.now(UTC).isoformat()
     i = 1
     for intent in QueryIntent:
         for complexity in QueryComplexity:
@@ -121,7 +133,7 @@ def blank_template_rows(dataset_version: str = "pilot-v1") -> list[dict[str, str
                     "source_type": SourceType.HUMAN_AUTHORED.value,
                     "source_ref": "",
                     "created_by": "",
-                    "created_at_utc": now,
+                    "created_at_utc": "",
                     "content_policy": ContentPolicy.APPROVED_RESEARCH_PRIVATE.value,
                     "annotation_id": generate_annotation_id(qid, "ann-v1"),
                     "annotation_version": "ann-v1",
@@ -137,7 +149,7 @@ def blank_template_rows(dataset_version: str = "pilot-v1") -> list[dict[str, str
                     "capability_requirements": "text",
                     "sensitivity_class": SensitivityClass.LOW.value,
                     "annotator_id": "",
-                    "annotated_at_utc": now,
+                    "annotated_at_utc": "",
                 }
             )
             i += 1
@@ -253,6 +265,184 @@ def coverage_report(
     }
 
 
+def _strict_pilot_issues(
+    queries: list[BenchmarkQuery],
+    annotations: list[QueryAnnotation],
+    *,
+    dataset_version: str,
+    raw_query_count: int,
+    raw_annotation_count: int,
+    expected_source: SourceType = SourceType.HUMAN_AUTHORED,
+) -> list[ValidationIssue]:
+    """Checks that apply only to the fixed 8x3 human-authored pilot.
+
+    These checks are intentionally separate from the general validation path so
+    synthetic fixtures and broader datasets keep their existing behaviour.
+    """
+    issues: list[ValidationIssue] = []
+
+    def add(code: str, message: str, record_ref: str | None = None) -> None:
+        issues.append(
+            ValidationIssue(severity="error", code=code, message=message, record_ref=record_ref)
+        )
+
+    if raw_query_count != STRICT_PILOT_QUERY_COUNT:
+        add(
+            "strict_pilot_query_count",
+            f"Strict pilot requires exactly {STRICT_PILOT_QUERY_COUNT} query records",
+        )
+    if raw_annotation_count != STRICT_PILOT_ANNOTATION_COUNT:
+        add(
+            "strict_pilot_annotation_count",
+            f"Strict pilot requires exactly {STRICT_PILOT_ANNOTATION_COUNT} annotation records",
+        )
+
+    expected_cells = {(i.value, c.value) for i in QueryIntent for c in QueryComplexity}
+    cell_counts: Counter[tuple[str, str]] = Counter(
+        (a.intent.value, a.complexity.value) for a in annotations
+    )
+    for intent, complexity in sorted(expected_cells):
+        count = cell_counts.get((intent, complexity), 0)
+        if count != 1:
+            add(
+                "strict_pilot_coverage",
+                f"Coverage cell {intent}:{complexity} must have exactly 1 query (found {count})",
+            )
+    for (intent, complexity), count in sorted(cell_counts.items()):
+        if (intent, complexity) not in expected_cells:
+            add(
+                "strict_pilot_coverage",
+                f"Unexpected coverage cell {intent}:{complexity} (found {count})",
+            )
+
+    observed_intents = {a.intent for a in annotations}
+    if observed_intents != set(QueryIntent):
+        missing = sorted(i.value for i in set(QueryIntent) - observed_intents)
+        add(
+            "strict_pilot_intent_set",
+            "Strict pilot must cover all eight canonical intents"
+            + (f"; missing: {', '.join(missing)}" if missing else ""),
+        )
+    observed_complexities = {a.complexity for a in annotations}
+    if observed_complexities != set(QueryComplexity):
+        missing = sorted(c.value for c in set(QueryComplexity) - observed_complexities)
+        add(
+            "strict_pilot_complexity_set",
+            "Strict pilot must cover all three canonical complexity levels"
+            + (f"; missing: {', '.join(missing)}" if missing else ""),
+        )
+
+    annotations_per_query = Counter(a.query_id for a in annotations)
+    for query in queries:
+        count = annotations_per_query.get(query.query_id, 0)
+        if count != 1:
+            add(
+                "strict_pilot_annotation_relationship",
+                f"Query must have exactly one annotation (found {count})",
+                query.query_id,
+            )
+    for query_id, count in sorted(annotations_per_query.items()):
+        if count > 1:
+            add(
+                "strict_pilot_annotation_relationship",
+                f"Duplicate annotation relationship for query (found {count})",
+                query_id,
+            )
+
+    for query in queries:
+        if query.source_type is not expected_source:
+            add(
+                "strict_pilot_source_type",
+                f"Strict pilot queries must declare source_type={expected_source.value}",
+                query.query_id,
+            )
+        if query.content_policy is not ContentPolicy.APPROVED_RESEARCH_PRIVATE:
+            add(
+                "strict_pilot_content_policy",
+                "Strict pilot queries must declare content_policy=approved_research_private",
+                query.query_id,
+            )
+        if query.dataset_version != dataset_version:
+            add(
+                "strict_pilot_version_mismatch",
+                "Query dataset_version does not match the requested version",
+                query.query_id,
+            )
+        if query.split is not DatasetSplit.PILOT:
+            add(
+                "strict_pilot_split_mismatch",
+                "Strict pilot queries must declare split=pilot",
+                query.query_id,
+            )
+
+    query_by_id = {q.query_id: q for q in queries}
+    for annotation in annotations:
+        if annotation.dataset_version != dataset_version:
+            add(
+                "strict_pilot_version_mismatch",
+                "Annotation dataset_version does not match the requested version",
+                annotation.annotation_id,
+            )
+        if annotation.split is not DatasetSplit.PILOT:
+            add(
+                "strict_pilot_split_mismatch",
+                "Strict pilot annotations must declare split=pilot",
+                annotation.annotation_id,
+            )
+        parent_query = query_by_id.get(annotation.query_id)
+        if parent_query is None:
+            continue
+        if annotation.dataset_version != parent_query.dataset_version:
+            add(
+                "strict_pilot_version_mismatch",
+                "Annotation dataset_version does not match its query",
+                annotation.annotation_id,
+            )
+        if annotation.split != parent_query.split:
+            add(
+                "strict_pilot_split_mismatch",
+                "Annotation split does not match its query",
+                annotation.annotation_id,
+            )
+
+    return issues
+
+
+def _strict_near_duplicate_group_issues(
+    findings: list[LeakageFinding],
+    reviews: list[dict[str, Any]],
+    queries: list[BenchmarkQuery],
+) -> list[ValidationIssue]:
+    """Retained near-duplicate pairs must share a group to avoid leakage."""
+    reviewed = {
+        (str(r.get("finding_kind")), tuple(r.get("query_ids") or [])): r
+        for r in reviews
+        if str(r.get("review_status")) in {"accepted", "rejected", "merged"}
+    }
+    query_by_id = {q.query_id: q for q in queries}
+    issues: list[ValidationIssue] = []
+    for finding in findings:
+        if finding.kind != "near_duplicate_candidate":
+            continue
+        review = reviewed.get((finding.kind, tuple(finding.query_ids)))
+        if review is None or str(review.get("review_status")) != "accepted":
+            continue
+        groups = {query_by_id[qid].group_id for qid in finding.query_ids if qid in query_by_id}
+        if len(groups) > 1:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="strict_pilot_group_leakage",
+                    message=(
+                        "Retained near-duplicate queries must share a group_id "
+                        "to prevent split leakage"
+                    ),
+                    record_ref=",".join(finding.query_ids),
+                )
+            )
+    return issues
+
+
 def duplicate_review_template(findings: list[LeakageFinding]) -> list[dict[str, Any]]:
     rows = []
     for f in findings:
@@ -262,6 +452,7 @@ def duplicate_review_template(findings: list[LeakageFinding]) -> list[dict[str, 
                 "severity": f.severity,
                 "message": f.message,
                 "query_ids": list(f.query_ids),
+                "finding_fingerprint": f.fingerprint or "",
                 "review_status": "pending",  # pending|accepted|rejected|merged
                 "reviewer": "",
                 "reviewed_at_utc": "",
@@ -281,19 +472,43 @@ def load_duplicate_reviews(path: Path) -> list[dict[str, Any]]:
 
 
 def unresolved_duplicate_errors(
-    findings: list[LeakageFinding], reviews: list[dict[str, Any]]
+    findings: list[LeakageFinding],
+    reviews: list[dict[str, Any]],
+    *,
+    strict_pilot: bool = False,
 ) -> list[str]:
-    reviewed_keys = {
-        (str(r.get("finding_kind")), tuple(r.get("query_ids") or []))
+    reviewed = {
+        (str(r.get("finding_kind")), tuple(r.get("query_ids") or [])): r
         for r in reviews
         if str(r.get("review_status")) in {"accepted", "rejected", "merged"}
     }
     errors = []
     for f in findings:
         key = (f.kind, tuple(f.query_ids))
-        if f.severity == "error" and key not in reviewed_keys:
+        review = reviewed.get(key)
+        resolved = review is not None
+        if resolved and strict_pilot and review is not None:
+            # Exact/normalized duplicates are errors regardless of a review
+            # decision. A "merged" decision is only valid once the duplicate
+            # content has actually been changed or removed and re-imported.
+            if f.kind in {"exact_duplicate", "normalized_duplicate"}:
+                resolved = False
+            elif str(review.get("review_status")) == "merged":
+                resolved = False
+            if not str(review.get("reviewer") or "").strip():
+                resolved = False
+            if not str(review.get("reviewed_at_utc") or "").strip():
+                resolved = False
+            if not str(review.get("notes") or "").strip():
+                resolved = False
+            if (
+                f.fingerprint is not None
+                and str(review.get("finding_fingerprint") or "") != f.fingerprint
+            ):
+                resolved = False
+        if f.severity == "error" and not resolved:
             errors.append(f"Unresolved duplicate finding: {f.kind} {f.query_ids}")
-        if f.kind == "near_duplicate_candidate" and key not in reviewed_keys:
+        if f.kind == "near_duplicate_candidate" and not resolved:
             errors.append(f"Unreviewed near-duplicate candidate: {f.query_ids}")
     return errors
 
@@ -304,23 +519,38 @@ def validate_dataset(
     annotations_path: Path,
     dataset_version: str,
     duplicate_reviews_path: Path | None = None,
+    strict_pilot: bool = False,
+    pilot_provenance: PilotProvenanceMode | None = None,
+    provenance_record_path: Path | None = None,
 ) -> tuple[DatasetValidationReport, list[LeakageFinding], dict[str, Any]]:
+    # Hash before and after reading so a file replaced mid-validation cannot be
+    # bound to a report that appears to describe it.
+    q_sha_before = file_sha256(queries_path)
+    a_sha_before = file_sha256(annotations_path)
     q_records = read_jsonl(queries_path)
     a_records = read_jsonl(annotations_path)
+    q_sha_after = file_sha256(queries_path)
+    a_sha_after = file_sha256(annotations_path)
+
     queries, q_issues = validate_queries(q_records)
     query_ids = {q.query_id for q in queries}
     annotations, a_issues = validate_annotations(a_records, query_ids)
     findings = find_duplicates(queries)
     reviews = load_duplicate_reviews(duplicate_reviews_path) if duplicate_reviews_path else []
-    unresolved = unresolved_duplicate_errors(findings, reviews)
+    unresolved = unresolved_duplicate_errors(findings, reviews, strict_pilot=strict_pilot)
 
     issues = [*q_issues, *a_issues]
+    if q_sha_before != q_sha_after or a_sha_before != a_sha_after:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                code="input_modified_during_validation",
+                message="An input file changed while validation was running",
+            )
+        )
     for msg in unresolved:
         issues.append(
-            # ValidationIssue is imported in build_validation_report path via dataset.validation
-            __import__(
-                "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
-            ).ValidationIssue(
+            ValidationIssue(
                 severity="error",
                 code="duplicate_review_required",
                 message=msg,
@@ -332,9 +562,7 @@ def validate_dataset(
         q = by_q.get(a.query_id)
         if q and a.sensitivity_class.value == "high" and q.content_policy.value == "public_fixture":
             issues.append(
-                __import__(
-                    "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
-                ).ValidationIssue(
+                ValidationIssue(
                     severity="error",
                     code="sensitivity_policy_violation",
                     message="High-sensitivity query cannot be public fixture",
@@ -345,15 +573,123 @@ def validate_dataset(
     cov = coverage_report(queries, annotations)
     for qid in cov.get("missing_annotations", []):
         issues.append(
-            __import__(
-                "cortexroute.research.schemas.report", fromlist=["ValidationIssue"]
-            ).ValidationIssue(
+            ValidationIssue(
                 severity="error",
                 code="missing_annotation",
                 message="Query is missing annotation",
                 record_ref=qid,
             )
         )
+
+    provenance_mode = pilot_provenance
+    provenance_record = None
+    if provenance_mode is not None and not strict_pilot:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                code="ai_provenance_requires_strict_pilot",
+                message="An explicit pilot provenance mode requires --strict-pilot",
+            )
+        )
+        provenance_mode = None
+    elif strict_pilot and provenance_mode is None:
+        # Legacy `--strict-pilot` remains human-authored-only.
+        provenance_mode = PilotProvenanceMode.HUMAN_AUTHORED
+
+    if strict_pilot and provenance_mode is not None:
+        if provenance_mode is PilotProvenanceMode.HUMAN_AUTHORED:
+            if provenance_record_path is not None:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="ai_provenance_unexpected_record",
+                        message="Human-authored mode must not carry an AI provenance record",
+                    )
+                )
+        elif provenance_record_path is None:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="ai_provenance_record_required",
+                    message=("AI-assisted pilot validation requires an explicit provenance record"),
+                )
+            )
+        else:
+            try:
+                provenance_record = load_pilot_provenance(provenance_record_path)
+                validate_pilot_provenance(
+                    provenance_record,
+                    mode=provenance_mode,
+                    dataset_version=dataset_version,
+                    query_sha256=q_sha_after,
+                    annotation_sha256=a_sha_after,
+                )
+            except (ProvenancePolicyError, OSError) as exc:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="ai_provenance_invalid",
+                        message=str(exc),
+                    )
+                )
+
+    if strict_pilot and provenance_mode is not None:
+        issues.extend(
+            _strict_pilot_issues(
+                queries,
+                annotations,
+                dataset_version=dataset_version,
+                raw_query_count=len(q_records),
+                raw_annotation_count=len(a_records),
+                expected_source=expected_source_type(provenance_mode),
+            )
+        )
+        issues.extend(_strict_near_duplicate_group_issues(findings, reviews, queries))
+
+    checks: dict[str, Any] = {
+        "coverage": cov,
+        "duplicate_findings": [
+            {
+                "kind": f.kind,
+                "severity": f.severity,
+                "message": f.message,
+                "query_ids": list(f.query_ids),
+                "finding_fingerprint": f.fingerprint,
+            }
+            for f in findings
+        ],
+    }
+    if strict_pilot:
+        # Only record the marker when enforced. A ``False`` value would be
+        # interpreted as a failed check by strict report binding.
+        checks["strict_pilot"] = True
+    if (
+        strict_pilot
+        and provenance_mode is PilotProvenanceMode.HUMAN_AUTHORED
+        and queries
+        and all(q.source_type is SourceType.HUMAN_AUTHORED for q in queries)
+    ):
+        # This is declared provenance metadata, not independent proof of
+        # authorship. It is recorded so future strict bindings can compare it.
+        checks["dataset_provenance"] = {
+            "declared_source_type": SourceType.HUMAN_AUTHORED.value,
+            "human_authored": True,
+            "synthetic_fixture": False,
+            "provenance_basis": "declared_source_type_only",
+        }
+    elif (
+        strict_pilot
+        and provenance_record is not None
+        and provenance_mode is not None
+        and provenance_mode is not PilotProvenanceMode.HUMAN_AUTHORED
+    ):
+        checks["dataset_provenance"] = provenance_report_checks(provenance_record, provenance_mode)
+        if provenance_mode is PilotProvenanceMode.HUMAN_APPROVED:
+            checks["authorship_status"] = "human_approved_ai_assisted"
+            checks["authorship_approval"] = approval_report_checks(provenance_record)
+        else:
+            checks["authorship_status"] = "unapproved_ai_assisted_draft"
+
     report = build_validation_report(
         report_id=f"val-{dataset_version}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}",
         dataset_version=dataset_version,
@@ -364,17 +700,10 @@ def validate_dataset(
             "duplicate_findings": len(findings),
             "unresolved_duplicate_findings": len(unresolved),
         },
-        checks={
-            "coverage": cov,
-            "duplicate_findings": [
-                {
-                    "kind": f.kind,
-                    "severity": f.severity,
-                    "message": f.message,
-                    "query_ids": list(f.query_ids),
-                }
-                for f in findings
-            ],
+        checks=checks,
+        input_checksums={
+            "query_dataset_sha256": q_sha_after,
+            "annotation_dataset_sha256": a_sha_after,
         },
     )
     return report, findings, cov
