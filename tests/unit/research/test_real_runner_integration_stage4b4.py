@@ -86,6 +86,26 @@ class _OfflineOk(OfflineTestTransportBase):
         )
 
 
+class _FakeResourceMonitor:
+    def __init__(self):
+        self.minimum_available_ram_bytes = 16 * 1024**3
+        self.maximum_swap_growth_bytes = 0
+        self.triggering_reason = None
+
+    def sample(self):
+        class S:
+            available_ram_bytes = 16 * 1024**3
+            swap_used_bytes = 0
+
+        return S()
+
+    def check(self, snap):
+        return None
+
+    async def monitor(self, stop_event, poll_seconds=0.25):
+        await stop_event.wait()
+
+
 def _manifest(*, models=("ollama/llama3.2:latest",), mode=EvidenceMode.REAL):
     max_req_per = {m: 10 for m in models}
     return ExperimentManifest.build(
@@ -371,6 +391,7 @@ def test_offline_transport_path_classified_as_offline_test_not_empirical(tmp_pat
         transport=_OfflineOk(),
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     summary = runner.run()
     assert summary.ok is True
@@ -405,6 +426,7 @@ def test_controlled_real_dispatch_requires_allow_real_dispatch(tmp_path, monkeyp
         allow_real_dispatch=False,
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     with pytest.raises(RealRunnerBlocked, match="hard-disabled"):
         runner.run()
@@ -437,6 +459,7 @@ def test_controlled_real_dispatch_llama_success_records_inference_observed(tmp_p
         allow_real_dispatch=True,
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     summary = runner.run()
     assert summary.ok is True
@@ -475,6 +498,7 @@ def test_controlled_real_dispatch_qwen_success_has_think_disabled(tmp_path, monk
         allow_real_dispatch=True,
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     summary = runner.run()
     assert summary.ok is True
@@ -513,6 +537,7 @@ def test_qwen_rejected_when_min_ram_too_low(tmp_path, monkeypatch):
         allow_real_dispatch=True,
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     with pytest.raises(RealRunnerBlocked):
         runner.run()
@@ -535,6 +560,7 @@ def test_unapproved_model_blocked(tmp_path):
         transport=_OfflineOk(),
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     with pytest.raises((RealRunnerBlocked, Exception)):
         runner.run()
@@ -560,6 +586,7 @@ def test_model_mismatch_blocks_as_identity_failure(tmp_path, monkeypatch):
         allow_real_dispatch=True,
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     summary = runner.run()
     obs = summary.observations[0]
@@ -715,7 +742,33 @@ def test_groq_still_blocked_in_runner_even_with_controlled_transport(tmp_path, m
         allow_real_dispatch=True,
         runner_code_identity="test-runner",
         runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
     )
     with pytest.raises((RealRunnerBlocked, Exception)):
         runner.run()
     assert cap == {}
+
+
+def test_offline_transport_mock_cannot_be_classified_as_inference_observed(tmp_path):
+    # Negative regression: offline/mock transport results must never be labeled as real inference.
+    m, b, auth, _q, _a, root, repo, ledger, anchor, _policy = _setup(tmp_path)
+    runner = RealEmpiricalRunner(
+        manifest=m,
+        binding=b,
+        authorization=auth,
+        dataset_base_dir=tmp_path,
+        evidence_root=root,
+        repo_root=repo,
+        ledger_path=ledger,
+        anchor_path=anchor,
+        transport=_OfflineOk(),
+        runner_code_identity="test-runner",
+        runner_config_identity="test-config",
+        resource_monitor=_FakeResourceMonitor(),
+    )
+    summary = runner.run()
+    obs = summary.observations[0]
+    assert obs.evidence_class != ObservationEvidenceClass.INFERENCE_OBSERVED
+    assert obs.evidence_class == ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST
+    # evidence is under isolated temp root only
+    assert str(root) in str(ledger)

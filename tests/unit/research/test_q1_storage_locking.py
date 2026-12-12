@@ -368,16 +368,21 @@ def _lock_crash(path: str, ready: Any) -> None:
     # never reached
 
 
-def _verification_lock_hold(path: str, hold_s: float, q: Any, ready: Any) -> None:
+def _verification_lock_hold(
+    path: str, hold_s: float, q: Any, ready: Any, release_after: Any = None
+) -> None:
     from cortexroute.verification.runner import FileProcessLock
 
     lock = FileProcessLock(Path(path))
     with lock.acquire():
         ready.put("ready")
         q.put("acquired")
-        import time
+        if release_after is not None:
+            release_after.wait(timeout=10)
+        else:
+            import time
 
-        time.sleep(hold_s)
+            time.sleep(hold_s)
     q.put("released")
 
 
@@ -416,17 +421,20 @@ def test_lock_bounded_timeout(tmp_path: Path) -> None:
     lock = tmp_path / "l.lock"
     q: Any = spawn.Queue()
     ready: Any = spawn.Queue()
-    p1 = spawn.Process(target=_lock_hold, args=(str(lock), 1.0, q, ready))
+    release_after: Any = spawn.Event()
+    p1 = spawn.Process(target=_lock_hold, args=(str(lock), 0.0, q, ready, release_after))
     p1.start()
     assert ready.get(timeout=5) == "ready"
     p2 = spawn.Process(target=_lock_try, args=(str(lock), 0.1, q))
     p2.start()
     p2.join(5)
+    release_after.set()
     p1.join(5)
     results = []
     while not q.empty():
         results.append(q.get(timeout=1))
     assert "ResearchLockError" in results
+    assert "acquired" in results
 
 
 def test_lock_release_after_process_termination(tmp_path: Path) -> None:
@@ -476,12 +484,16 @@ def test_lock_shared_stage3b_verification_compatibility(tmp_path: Path) -> None:
     lock = tmp_path / "shared.lock"
     q: Any = spawn.Queue()
     ready: Any = spawn.Queue()
-    p1 = spawn.Process(target=_verification_lock_hold, args=(str(lock), 2.0, q, ready))
+    release_after: Any = spawn.Event()
+    p1 = spawn.Process(
+        target=_verification_lock_hold, args=(str(lock), 0.0, q, ready, release_after)
+    )
     p1.start()
     assert ready.get(timeout=5) == "ready"
     p2 = spawn.Process(target=_research_lock_try_default, args=(str(lock), q))
     p2.start()
     p2.join(5)
+    release_after.set()
     p1.join(5)
     results = [q.get(timeout=5) for _ in range(3)]
     assert "acquired" in results
