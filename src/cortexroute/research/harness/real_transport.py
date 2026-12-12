@@ -81,12 +81,24 @@ class OllamaControlledTransport(ControlledRealTransportBase):
             )
 
         latency_ms = (time.perf_counter() - started) * 1000
-        if resp.status_code >= 400:
-            code = (
-                FailureCode.INVALID_REQUEST
-                if resp.status_code < 500
-                else FailureCode.PROVIDER_UNAVAILABLE
+        if 300 <= resp.status_code < 400:
+            return _failure(
+                FailureCode.INVALID_RESPONSE,
+                f"unexpected_redirect_{resp.status_code}",
+                http_status=resp.status_code,
+                latency_ms=latency_ms,
             )
+        if resp.status_code >= 400:
+            if resp.status_code == 401:
+                code = FailureCode.INVALID_CREDENTIAL
+            elif resp.status_code == 403:
+                code = FailureCode.PERMISSION_DENIED
+            elif resp.status_code == 429:
+                code = FailureCode.RATE_LIMITING
+            elif resp.status_code < 500:
+                code = FailureCode.INVALID_REQUEST
+            else:
+                code = FailureCode.PROVIDER_UNAVAILABLE
             return _failure(
                 code,
                 f"http_{resp.status_code}",
@@ -188,16 +200,24 @@ class GroqControlledTransport(ControlledRealTransportBase):
                 parsed = raw
         except ValueError:
             parsed = None
-        if resp.status_code >= 400:
-            code = (
-                FailureCode.RATE_LIMITING
-                if resp.status_code == 429
-                else (
-                    FailureCode.INVALID_REQUEST
-                    if resp.status_code < 500
-                    else FailureCode.PROVIDER_UNAVAILABLE
-                )
+        if 300 <= resp.status_code < 400:
+            return _failure(
+                FailureCode.INVALID_RESPONSE,
+                f"unexpected_redirect_{resp.status_code}",
+                http_status=resp.status_code,
+                latency_ms=latency_ms,
             )
+        if resp.status_code >= 400:
+            if resp.status_code == 401:
+                code = FailureCode.INVALID_CREDENTIAL
+            elif resp.status_code == 403:
+                code = FailureCode.PERMISSION_DENIED
+            elif resp.status_code == 429:
+                code = FailureCode.RATE_LIMITING
+            elif resp.status_code < 500:
+                code = FailureCode.INVALID_REQUEST
+            else:
+                code = FailureCode.PROVIDER_UNAVAILABLE
             # Groq spend limit block can surface as 400 blocked_api_access (docs).
             reason = f"http_{resp.status_code}"
             if isinstance(parsed, dict):

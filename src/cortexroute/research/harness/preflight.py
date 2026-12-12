@@ -103,15 +103,15 @@ def assess_cost_bound(*, provider: ProviderName, model_key: str) -> CostBoundAss
             reason=(
                 "Groq cost can be estimated from documented per-token pricing and "
                 "enforced max_output_tokens, but this is a conservative engineering "
-                "estimate (not a provider-enforced per-request cap; monthly spend "
-                "limits are delayed and may allow small overrun). Separate explicit "
-                "authorization with financial_bounds_applicable=true and strict "
-                "per-request/aggregate ceilings is required."
+                "estimate only (not a provider-enforced per-request cap; monthly spend "
+                "limits are delayed/org-wide and may allow small overrun). Defensible "
+                "provider-enforced per-request financial bound is unresolved. Fail closed."
             ),
             details={
-                "blocker": "groq_requires_authorization_bounded_estimate",
+                "blocker": "groq_financial_bound_unresolved",
                 "pricing_usd_per_million_input": "0.17",
                 "pricing_usd_per_million_output": "0.36",
+                "cached_input_usd_per_million": "0.09",
                 "pricing_source": (
                     "https://console.groq.com/docs/models (openai/gpt-oss-20b, verified 2026-12-12)"
                 ),
@@ -236,27 +236,14 @@ def run_offline_preflight(
                 )
             )
         if assessment.kind == CostBoundKind.CONSERVATIVE_ENGINEERING_ESTIMATE:
-            # Estimate is not a provider-enforced cap. Require explicit bounded authorization.
-            if authorization is None or not getattr(
-                authorization, "financial_bounds_applicable", False
-            ):
-                issues.append(
-                    _issue(
-                        "error",
-                        "financial_bounds_not_authorized",
-                        f"{model}: conservative estimate requires real authorization with "
-                        "financial_bounds_applicable=true and strict ceilings",
-                    )
+            # Conservative estimate is not a defensible provider-enforced per-request cap.
+            issues.append(
+                _issue(
+                    "error",
+                    "cost_bound_unresolved",
+                    f"{model}: {assessment.reason}",
                 )
-            else:
-                issues.append(
-                    _issue(
-                        "warning",
-                        "conservative_financial_estimate",
-                        f"{model}: using conservative engineering estimate; not a "
-                        "provider-enforced per-request cap",
-                    )
-                )
+            )
         if assessment.kind == CostBoundKind.NOT_APPLICABLE_LOCAL_API_BILLING:
             # Local billing not applicable; real execution still disabled in this milestone.
             pass

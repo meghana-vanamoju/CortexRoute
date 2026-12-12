@@ -392,19 +392,12 @@ class RealEmpiricalRunner:
                 }:
                     raise RealRunnerBlocked(f"Model not eligible: {model}: {assessment.reason}")
                 if model.startswith("groq/"):
-                    # Groq allowed only when manifest/authorization declare financial bounds
-                    # applicable and per-request/aggregate ceilings are present.
-                    # This is an authorization-bounded estimate, not a provider-enforced cap.
-                    if not self.authorization.financial_bounds_applicable:
-                        raise RealRunnerBlocked(
-                            "Groq financial bound unresolved - dispatch blocked "
-                            "(set financial_bounds_applicable with documented ceilings)"
-                        )
-                    if (
-                        Decimal(self.authorization.per_request_cost_ceiling_usd) <= 0
-                        or Decimal(self.authorization.aggregate_cost_ceiling_usd) <= 0
-                    ):
-                        raise RealRunnerBlocked("Groq financial bounds must be positive")
+                    # Groq remains fail-closed: no defensible provider-enforced per-request
+                    # financial bound is established (monthly spend limits are delayed/org-wide).
+                    raise RealRunnerBlocked(
+                        "Groq financial bound unresolved - dispatch blocked (conservative estimate "
+                        "is not a defensible provider-enforced per-request cap)"
+                    )
                 if (
                     model.startswith("ollama/")
                     and assessment.readiness == ReadinessClass.OFFLINE_IMPLEMENTATION_READY
@@ -702,11 +695,7 @@ class RealEmpiricalRunner:
                         is_warmup=item.is_warmup,
                         from_state=AttemptReservationState.RESERVED,
                         to_state=AttemptReservationState.DISPATCHED,
-                        reserved_cost_usd=(
-                            self.authorization.per_request_cost_ceiling_usd
-                            if item.model_key.startswith("groq/")
-                            else "0.000000"
-                        ),
+                        reserved_cost_usd="0.000000",
                         committed_estimated_cost_usd="0.000000",
                         note="stage:dispatch_intent",
                     )
@@ -748,6 +737,8 @@ class RealEmpiricalRunner:
                         for p in self.authorization.allowed_provider_model_pairs
                         if p.model_key == item.model_key
                     )
+                    effective_max_output_tokens = min(self.authorization.max_output_tokens, 1024)
+                    effective_timeout_seconds = min(self.authorization.timeout_seconds, 120.0)
                     req = RealTransportRequest(
                         observation_id=item.observation_id,
                         experiment_id=self.manifest.experiment_id,
@@ -757,15 +748,15 @@ class RealEmpiricalRunner:
                         provider_model_id=pin.provider_model_id,
                         endpoint=pin.endpoint,
                         prompt=item.query_text,
-                        max_output_tokens=min(self.authorization.max_output_tokens, 256),
-                        timeout_seconds=min(self.authorization.timeout_seconds, 120.0),
+                        max_output_tokens=effective_max_output_tokens,
+                        timeout_seconds=effective_timeout_seconds,
                     )
                     policy_res = RealResourcePolicy(
                         min_available_ram_bytes=self.authorization.resource_min_available_ram_bytes,
                         max_swap_growth_bytes=self.authorization.resource_max_swap_growth_bytes,
                         max_context_tokens=self.authorization.max_context_tokens,
-                        max_output_tokens=self.authorization.max_output_tokens,
-                        timeout_seconds=self.authorization.timeout_seconds,
+                        max_output_tokens=effective_max_output_tokens,
+                        timeout_seconds=effective_timeout_seconds,
                     )
                     start = self._now()
                     resp, monitor, invocation_observed, invoke_err = (

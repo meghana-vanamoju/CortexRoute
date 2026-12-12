@@ -53,7 +53,7 @@ def test_groq_cost_bound_unresolved() -> None:
     a = assess_cost_bound(provider=ProviderName.GROQ, model_key="groq/openai/gpt-oss-20b")
     assert a.kind == CostBoundKind.CONSERVATIVE_ENGINEERING_ESTIMATE
     assert a.dispatch_allowed is False
-    assert a.details["blocker"] == "groq_requires_authorization_bounded_estimate"
+    assert a.details["blocker"] == "groq_financial_bound_unresolved"
 
 
 def test_ollama_cost_bound_not_applicable() -> None:
