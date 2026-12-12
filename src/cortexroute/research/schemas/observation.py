@@ -26,6 +26,7 @@ from cortexroute.research.schemas.common import (
     finite_non_negative_float,
     utc_datetime,
 )
+from cortexroute.research.schemas.manifest import ExecutionPurpose
 
 
 class ExecutionObservation(HashedRecord):
@@ -41,6 +42,7 @@ class ExecutionObservation(HashedRecord):
     model_digest: str | None = None
     model_revision: str | None = None
     execution_mode: EvidenceMode
+    execution_purpose: ExecutionPurpose = "empirical"
     evidence_class: ObservationEvidenceClass
     started_at_utc: datetime
     ended_at_utc: datetime | None = None
