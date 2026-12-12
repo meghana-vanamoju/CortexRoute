@@ -72,6 +72,9 @@ class EnvironmentPolicy(ResearchStrictModel):
     fallback_enabled: bool = False
 
 
+ExecutionPurpose = Literal["empirical", "verification"]
+
+
 class ExperimentManifest(HashedRecord):
     """Immutable experiment configuration and authorization (frozen)."""
 
@@ -83,6 +86,7 @@ class ExperimentManifest(HashedRecord):
     allowed_models: tuple[str, ...] = Field(min_length=1)
     allowed_providers: tuple[ProviderName, ...] = Field(min_length=1)
     execution_mode: EvidenceMode
+    execution_purpose: ExecutionPurpose = "empirical"
     authorization: AuthorizationScope
     limits: ExperimentLimits
     pricing_snapshot_ref: str | None = None

@@ -961,6 +961,7 @@ class RealEmpiricalRunner:
                             requested_model_key=item.model_key,
                             requested_provider=item.provider,
                             execution_mode=EvidenceMode.REAL,
+                            execution_purpose=self.manifest.execution_purpose,
                             evidence_class=failure_evidence,
                             started_at_utc=start,
                             ended_at_utc=end_ts,
@@ -1135,6 +1136,7 @@ class RealEmpiricalRunner:
                         "model_key": item.model_key,
                         "provider": item.provider.value,
                         "execution_mode": EvidenceMode.REAL.value,
+                        "execution_purpose": self.manifest.execution_purpose,
                         "evidence_provenance": (
                             success_evidence if resp.success else failure_evidence
                         ).value,
@@ -1197,6 +1199,7 @@ class RealEmpiricalRunner:
                         actual_served_model_id=resp.actual_model_id,
                         model_digest=resp.model_digest,
                         execution_mode=EvidenceMode.REAL,
+                        execution_purpose=self.manifest.execution_purpose,
                         evidence_class=success_evidence if resp.success else failure_evidence,
                         started_at_utc=start,
                         ended_at_utc=end_ts,
