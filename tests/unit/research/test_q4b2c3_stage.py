@@ -467,7 +467,8 @@ def test_wpa_readiness_groq_unresolved_and_deferred_models():
     assert g.readiness == ReadinessClass.FINANCIAL_BOUND_UNRESOLVED
     assert not g.dispatch_allowed
     q = assess_provider_readiness(provider=ProviderName.OLLAMA, model_key="ollama/qwen3:8b")
-    assert q.readiness == ReadinessClass.HARDWARE_RESOURCE_DEFERRED
+    assert q.readiness == ReadinessClass.OFFLINE_IMPLEMENTATION_READY
+    assert not q.dispatch_allowed
     gem = assess_provider_readiness(
         provider=ProviderName.GEMINI, model_key="gemini/gemini-3.5-flash-lite"
     )

@@ -55,12 +55,21 @@ class OllamaControlledTransport(ControlledRealTransportBase):
         if request.endpoint != "http://127.0.0.1:11434":
             return _failure(FailureCode.INVALID_REQUEST, "endpoint_not_allowed")
         url = request.endpoint.rstrip("/") + "/api/generate"
-        payload = {
+        options: dict[str, Any] = {
+            "num_predict": request.max_output_tokens,
+            "num_ctx": request.context_limit,
+        }
+        payload: dict[str, Any] = {
             "model": request.provider_model_id,
             "prompt": request.prompt,
             "stream": False,
-            "options": {"num_predict": request.max_output_tokens},
+            "options": options,
         }
+        if request.keep_alive is not None:
+            payload["keep_alive"] = request.keep_alive
+        # Only send think when explicitly configured (qwen3 supports it; llama3.2 does not).
+        if request.think is not None:
+            payload["think"] = request.think
         started = time.perf_counter()
         try:
             with httpx.Client(

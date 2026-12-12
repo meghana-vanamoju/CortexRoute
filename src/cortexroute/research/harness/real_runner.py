@@ -83,6 +83,39 @@ class RealRunnerBlocked(RealRunnerError):
 
 
 @dataclass(frozen=True)
+class _ModelExecutionCap:
+    max_context_tokens: int
+    max_output_tokens: int
+    timeout_seconds: float
+    min_available_ram_bytes: int
+    max_swap_growth_bytes: int
+    keep_alive: int
+    think: bool | None
+
+
+_MODEL_EXECUTION_CAPS: dict[str, _ModelExecutionCap] = {
+    "ollama/llama3.2:latest": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=512,
+        timeout_seconds=120.0,
+        min_available_ram_bytes=4 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=None,
+    ),
+    "ollama/qwen3:8b": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=256,
+        timeout_seconds=180.0,
+        min_available_ram_bytes=8 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=False,
+    ),
+}
+
+
+@dataclass(frozen=True)
 class RealTransportRequest:
     observation_id: str
     experiment_id: str
@@ -94,6 +127,9 @@ class RealTransportRequest:
     prompt: str
     max_output_tokens: int
     timeout_seconds: float
+    context_limit: int = 2048
+    keep_alive: int | str | None = None
+    think: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -377,12 +413,18 @@ class RealEmpiricalRunner:
             assessment = assess_provider_readiness(provider=provider, model_key=model)
             is_offline = isinstance(self.transport, OfflineTestTransportBase)
             if is_offline:
-                # Preserve existing offline-test architecture boundary.
-                if model != "ollama/llama3.2:latest":
-                    raise RealRunnerBlocked(f"Model not supported in initial architecture: {model}")
+                # Offline controlled test transports: only explicitly supported local models.
+                if model not in {"ollama/llama3.2:latest", "ollama/qwen3:8b"}:
+                    raise RealRunnerBlocked(
+                        f"Model not supported in offline controlled test: {model}"
+                    )
             else:
                 # Controlled real dispatch: only explicitly allowlisted providers/models.
-                if model not in {"ollama/llama3.2:latest", "groq/openai/gpt-oss-20b"}:
+                if model not in {
+                    "ollama/llama3.2:latest",
+                    "ollama/qwen3:8b",
+                    "groq/openai/gpt-oss-20b",
+                }:
                     raise RealRunnerBlocked(
                         f"Model not supported for controlled real execution: {model}"
                     )
@@ -424,6 +466,25 @@ class RealEmpiricalRunner:
             raise RealRunnerBlocked("Unsupported required_integrity_mode")
         if not self.authorization.integrity_trust_acceptance:
             raise RealRunnerBlocked("Missing integrity trust acceptance")
+        # Model-specific execution ceilings (defense-in-depth; also enforced at send time).
+        for model in self.manifest.allowed_models:
+            caps = _MODEL_EXECUTION_CAPS.get(model)
+            if caps is None:
+                if model.startswith("groq/"):
+                    continue
+                raise RealRunnerBlocked(f"No execution caps for model: {model}")
+            if self.authorization.max_output_tokens > caps.max_output_tokens:
+                raise RealRunnerBlocked("Authorization max_output_tokens exceeds model ceiling")
+            if self.authorization.max_context_tokens > caps.max_context_tokens:
+                raise RealRunnerBlocked("Authorization max_context_tokens exceeds model ceiling")
+            if self.authorization.timeout_seconds > caps.timeout_seconds:
+                raise RealRunnerBlocked("Authorization timeout_seconds exceeds model ceiling")
+            if self.authorization.resource_min_available_ram_bytes < caps.min_available_ram_bytes:
+                raise RealRunnerBlocked(
+                    "Authorization min_available_ram_bytes below model requirement"
+                )
+            if self.authorization.resource_max_swap_growth_bytes > caps.max_swap_growth_bytes:
+                raise RealRunnerBlocked("Authorization max_swap_growth_bytes exceeds model ceiling")
         # Bindings and actual inputs
         load_and_validate_bound_inputs(
             manifest=self.manifest, binding=self.binding, base_dir=self.dataset_base_dir
@@ -737,8 +798,37 @@ class RealEmpiricalRunner:
                         for p in self.authorization.allowed_provider_model_pairs
                         if p.model_key == item.model_key
                     )
-                    effective_max_output_tokens = min(self.authorization.max_output_tokens, 1024)
-                    effective_timeout_seconds = min(self.authorization.timeout_seconds, 120.0)
+                    model_caps = _MODEL_EXECUTION_CAPS.get(item.model_key)
+                    if model_caps is None:
+                        raise RealRunnerBlocked(f"No execution caps for model: {item.model_key}")
+                    if self.authorization.max_output_tokens > model_caps.max_output_tokens:
+                        raise RealRunnerBlocked(
+                            "Authorization max_output_tokens exceeds model ceiling"
+                        )
+                    if self.authorization.max_context_tokens > model_caps.max_context_tokens:
+                        raise RealRunnerBlocked(
+                            "Authorization max_context_tokens exceeds model ceiling"
+                        )
+                    if self.authorization.timeout_seconds > model_caps.timeout_seconds:
+                        raise RealRunnerBlocked(
+                            "Authorization timeout_seconds exceeds model ceiling"
+                        )
+                    if (
+                        self.authorization.resource_min_available_ram_bytes
+                        < model_caps.min_available_ram_bytes
+                    ):
+                        raise RealRunnerBlocked(
+                            "Authorization min_available_ram_bytes below model requirement"
+                        )
+                    if (
+                        self.authorization.resource_max_swap_growth_bytes
+                        > model_caps.max_swap_growth_bytes
+                    ):
+                        raise RealRunnerBlocked(
+                            "Authorization max_swap_growth_bytes exceeds model ceiling"
+                        )
+                    effective_max_output_tokens = self.authorization.max_output_tokens
+                    effective_timeout_seconds = self.authorization.timeout_seconds
                     req = RealTransportRequest(
                         observation_id=item.observation_id,
                         experiment_id=self.manifest.experiment_id,
@@ -750,6 +840,9 @@ class RealEmpiricalRunner:
                         prompt=item.query_text,
                         max_output_tokens=effective_max_output_tokens,
                         timeout_seconds=effective_timeout_seconds,
+                        context_limit=self.authorization.max_context_tokens,
+                        keep_alive=model_caps.keep_alive,
+                        think=model_caps.think,
                     )
                     policy_res = RealResourcePolicy(
                         min_available_ram_bytes=self.authorization.resource_min_available_ram_bytes,

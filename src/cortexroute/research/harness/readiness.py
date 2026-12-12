@@ -46,12 +46,14 @@ OLLAMA_LLAMA32_MODEL_KEY = "ollama/llama3.2:latest"
 OLLAMA_LLAMA32_ENDPOINT = "http://127.0.0.1:11434"
 OLLAMA_LLAMA32_PROVIDER = ProviderName.OLLAMA
 
-INITIAL_REAL_ARCHITECTURE_ALLOWLIST: frozenset[str] = frozenset({OLLAMA_LLAMA32_MODEL_KEY})
+OLLAMA_QWEN3_8B_MODEL_KEY = "ollama/qwen3:8b"
+INITIAL_REAL_ARCHITECTURE_ALLOWLIST: frozenset[str] = frozenset(
+    {OLLAMA_LLAMA32_MODEL_KEY, OLLAMA_QWEN3_8B_MODEL_KEY}
+)
 GROQ_GPT_OSS_20B_MODEL_KEY = "groq/openai/gpt-oss-20b"
 
 DEFERRED_REAL_MODELS: frozenset[str] = frozenset(
     {
-        "ollama/qwen3:8b",
         "gemini/gemini-3.5-flash-lite",
         "openrouter/google/gemma-4-26b-a4b-it:free",
     }
@@ -63,16 +65,6 @@ def assess_provider_readiness(
 ) -> ProviderReadinessAssessment:
     """Assess readiness. Never grants eligibility from historical smoke tests alone."""
     if model_key in DEFERRED_REAL_MODELS:
-        # (groq handled below as bounded-estimate candidate)
-        if model_key == "ollama/qwen3:8b":
-            return ProviderReadinessAssessment(
-                provider=provider,
-                model_key=model_key,
-                readiness=ReadinessClass.HARDWARE_RESOURCE_DEFERRED,
-                dispatch_allowed=False,
-                reason="Ollama Qwen3 8B deferred due to hardware/resource constraints.",
-                blockers=("hardware_resource_deferred",),
-            )
         if model_key == "openrouter/google/gemma-4-26b-a4b-it:free":
             return ProviderReadinessAssessment(
                 provider=provider,
@@ -98,6 +90,27 @@ def assess_provider_readiness(
             dispatch_allowed=False,
             reason="Deferred model.",
             blockers=("deferred",),
+        )
+
+    if model_key == "ollama/qwen3:8b" and provider is ProviderName.OLLAMA:
+        return ProviderReadinessAssessment(
+            provider=provider,
+            model_key=model_key,
+            readiness=ReadinessClass.OFFLINE_IMPLEMENTATION_READY,
+            dispatch_allowed=False,
+            reason=(
+                "Ollama Qwen3 8B is locally installed but resource-tight (CPU-only, 8B Q4_K_M). "
+                "Controlled execution support is engineering-only: separately authorized "
+                "sequential verification required (min 8192 MiB available RAM, bounded "
+                "context/output, keep_alive=0, no parallel model load, explicit think policy). "
+                "No inference verified."
+            ),
+            blockers=(
+                "hardware_resource_constraints_require_authorized_verification",
+                "separate_owner_authorization_required",
+                "thinking_mode_policy_required",
+                "operational_verification_unproven",
+            ),
         )
 
     if model_key == GROQ_GPT_OSS_20B_MODEL_KEY and provider is ProviderName.GROQ:
