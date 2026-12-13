@@ -454,3 +454,349 @@ def test_verification_observations_excluded_from_empirical_labeling():
     assert d.get("label_status") == "insufficient_evidence"
     assert d.get("empirical") is False
     assert d.get("suitable_models") == []
+
+
+def test_historical_observation_without_purpose_defaults_empirical():
+    # Backward compat: old checksummed records lacked execution_purpose.
+    from datetime import UTC, datetime
+
+    from cortexroute.domain import ProviderName
+    from cortexroute.research.ids import record_checksum
+    from cortexroute.research.schemas.common import (
+        EvidenceMode,
+        ObservationEvidenceClass,
+        ObservationStatus,
+    )
+    from cortexroute.research.schemas.observation import ExecutionObservation
+
+    obs = ExecutionObservation.build(
+        observation_id="obs-old",
+        experiment_id="exp-old",
+        query_id="q1",
+        repetition=1,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.REAL,
+        evidence_class=ObservationEvidenceClass.INFERENCE_OBSERVED,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.SUCCESS,
+        config_hash="0" * 64,
+    )
+    legacy = obs.model_dump(mode="json")
+    legacy.pop("execution_purpose", None)
+    legacy["checksum_sha256"] = record_checksum(legacy)
+    loaded = ExecutionObservation.model_validate(legacy)
+    assert loaded.execution_purpose == "empirical"
+
+
+def test_legacy_manifest_without_purpose_and_tampered_purpose_rejected():
+    import pytest
+
+    from cortexroute.research.ids import record_checksum
+    from cortexroute.research.schemas.manifest import ExperimentManifest
+
+    manifest = ExperimentManifest.build(
+        experiment_id="exp-old",
+        git_commit="abc1234",
+        dataset_version="pilot-v1",
+        query_manifest_ref="q.jsonl",
+        allowed_models=("ollama/llama3.2:latest",),
+        allowed_providers=("ollama",),
+        execution_mode="simulation",
+        execution_purpose="verification",
+        authorization={
+            "approval_id": "a1",
+            "approver": "owner",
+            "scope": "verification",
+            "expires_at_utc": "2099-01-01T00:00:00Z",
+            "dry_run": True,
+        },
+        limits={
+            "max_requests": 1,
+            "max_requests_per_model": {},
+            "max_estimated_cost_usd_per_request": "0",
+            "max_estimated_cost_usd_aggregate": "0",
+            "timeout_seconds": 30,
+            "max_input_chars": 10,
+            "max_output_tokens": 1,
+            "cloud_concurrency": 1,
+        },
+        pricing_snapshot_ref=None,
+        random_seed=1,
+        repetitions=1,
+        environment_policy={},
+        created_at_utc="2026-01-01T00:00:00Z",
+    )
+    legacy = manifest.model_dump(mode="json")
+    legacy.pop("execution_purpose", None)
+    legacy["checksum_sha256"] = record_checksum(legacy)
+    loaded = ExperimentManifest.model_validate(legacy)
+    assert (
+        loaded.execution_purpose == "empirical"
+    )  # missing defaults to empirical for legacy records
+
+    # Tamper: a verification-checksummed record cannot be silently reclassified as empirical.
+    tampered = manifest.model_dump(mode="json")
+    tampered["execution_purpose"] = "empirical"
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ExperimentManifest.model_validate(tampered)
+
+
+def test_failed_verification_not_empirical_eligible():
+    from datetime import UTC, datetime
+
+    from cortexroute.domain import ProviderName
+    from cortexroute.research.labeling.derive import derive_label
+    from cortexroute.research.labeling.policy import LabelPolicy
+    from cortexroute.research.schemas.common import (
+        DatasetSplit,
+        EvidenceMode,
+        ObservationEvidenceClass,
+        ObservationStatus,
+    )
+    from cortexroute.research.schemas.observation import ExecutionObservation
+
+    obs = ExecutionObservation.build(
+        observation_id="obs-v-fail",
+        experiment_id="exp-v",
+        query_id="q1",
+        repetition=1,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.REAL,
+        execution_purpose="verification",
+        evidence_class=ObservationEvidenceClass.FAILED_REAL_ATTEMPT,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.FAILURE,
+        failure_code="timeout",
+        config_hash="0" * 64,
+    )
+    label = derive_label(
+        query_id="q1",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.TRAIN,
+        label_policy=LabelPolicy(policy_id="p1", version="v1"),
+        observations=[obs],
+        assessments=[],
+        eligible_models=["ollama/llama3.2:latest"],
+    )
+    d = label.model_dump(mode="json")
+    assert d.get("empirical") is False
+    assert d.get("suitable_models") == []
+
+
+def test_failed_empirical_attempt_retained_for_reliability_denominator():
+    from datetime import UTC, datetime
+
+    from cortexroute.domain import ProviderName
+    from cortexroute.research.labeling.derive import derive_label
+    from cortexroute.research.labeling.policy import LabelPolicy
+    from cortexroute.research.schemas.common import (
+        DatasetSplit,
+        EvidenceMode,
+        ObservationEvidenceClass,
+        ObservationStatus,
+    )
+    from cortexroute.research.schemas.observation import ExecutionObservation
+
+    obs = ExecutionObservation.build(
+        observation_id="obs-real-fail",
+        experiment_id="exp-r",
+        query_id="q1",
+        repetition=1,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.REAL,
+        execution_purpose="empirical",
+        evidence_class=ObservationEvidenceClass.FAILED_REAL_ATTEMPT,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.FAILURE,
+        failure_code="timeout",
+        config_hash="0" * 64,
+    )
+    label = derive_label(
+        query_id="q1",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.TRAIN,
+        label_policy=LabelPolicy(policy_id="p1", version="v1"),
+        observations=[obs],
+        assessments=[],
+        eligible_models=["ollama/llama3.2:latest"],
+    )
+    d = label.model_dump(mode="json")
+    # No successful empirical inference observed => not empirical, but failure is counted.
+    assert d.get("empirical") is False
+    outcomes = d.get("model_outcomes", [])
+    assert outcomes[0]["failed_observations"] == 1
+    assert outcomes[0]["successful_observations"] == 0
+    assert outcomes[0]["reliability_rate"] == 0.0
+    assert d.get("observations_used") == ["obs-real-fail"]
+
+
+def test_assessment_packets_exclude_verification_observations():
+    from cortexroute.research.evaluation.assessment_workflow import build_blinded_packets
+    from cortexroute.research.evaluation.rubric import Rubric
+
+    rubric = Rubric.model_validate(
+        {
+            "rubric_id": "r1",
+            "version": "v1",
+            "criteria": [
+                {"criterion_id": "c1", "description": "d", "max_score": 5, "required": True}
+            ],
+        }
+    )
+    packets, mapping = build_blinded_packets(
+        observations=[
+            {
+                "observation_id": "o1",
+                "query_id": "q1",
+                "execution_purpose": "verification",
+                "evidence_class": "inference_observed",
+                "status": "success",
+            }
+        ],
+        queries_by_id={"q1": {"query_text": "hi", "language": "en"}},
+        annotations_by_query_id={
+            "q1": {
+                "intent": "general_knowledge",
+                "expected_answer_type": "short_text",
+                "evaluation_criteria": [],
+                "deterministic_checks": [],
+            }
+        },
+        rubric=rubric,
+        seed=1,
+    )
+    assert packets == []
+    assert mapping == []
+
+
+def test_sim_mock_offline_transport_excluded_from_empirical_labeling_and_packets():
+    from datetime import UTC, datetime
+
+    from cortexroute.domain import ProviderName
+    from cortexroute.research.evaluation.assessment_workflow import build_blinded_packets
+    from cortexroute.research.evaluation.rubric import Rubric
+    from cortexroute.research.labeling.derive import derive_label
+    from cortexroute.research.labeling.policy import LabelPolicy
+    from cortexroute.research.schemas.common import (
+        DatasetSplit,
+        EvidenceMode,
+        ObservationEvidenceClass,
+        ObservationStatus,
+    )
+    from cortexroute.research.schemas.observation import ExecutionObservation
+
+    sim = ExecutionObservation.build(
+        observation_id="obs-sim",
+        experiment_id="exp-r",
+        query_id="q1",
+        repetition=1,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.SIMULATION,
+        execution_purpose="empirical",
+        evidence_class=ObservationEvidenceClass.SIMULATED,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.SUCCESS,
+        config_hash="0" * 64,
+    )
+    mock = ExecutionObservation.build(
+        observation_id="obs-mock",
+        experiment_id="exp-r",
+        query_id="q1",
+        repetition=2,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.MOCK,
+        execution_purpose="empirical",
+        evidence_class=ObservationEvidenceClass.MOCK_VERIFIED,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.SUCCESS,
+        config_hash="0" * 64,
+    )
+    offline = ExecutionObservation.build(
+        observation_id="obs-offline",
+        experiment_id="exp-r",
+        query_id="q1",
+        repetition=3,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.REAL,
+        execution_purpose="empirical",
+        evidence_class=ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.SUCCESS,
+        config_hash="0" * 64,
+    )
+    label = derive_label(
+        query_id="q1",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.TRAIN,
+        label_policy=LabelPolicy(policy_id="p1", version="v1"),
+        observations=[sim, mock, offline],
+        assessments=[],
+        eligible_models=["ollama/llama3.2:latest"],
+    )
+    d = label.model_dump(mode="json")
+    assert d.get("empirical") is False
+    assert d.get("suitable_models") == []
+    assert d.get("observations_used") == []
+    assert d.get("model_outcomes", [{}])[0]["observation_count"] == 0
+
+    rubric = Rubric.model_validate(
+        {
+            "rubric_id": "r1",
+            "version": "v1",
+            "criteria": [
+                {"criterion_id": "c1", "description": "d", "max_score": 5, "required": True}
+            ],
+        }
+    )
+    packets, mapping = build_blinded_packets(
+        observations=[
+            {
+                "observation_id": "obs-sim",
+                "query_id": "q1",
+                "execution_purpose": "empirical",
+                "evidence_class": "simulated",
+                "status": "success",
+            },
+            {
+                "observation_id": "obs-mock",
+                "query_id": "q1",
+                "execution_purpose": "empirical",
+                "evidence_class": "mock_verified",
+                "status": "success",
+            },
+            {
+                "observation_id": "obs-offline",
+                "query_id": "q1",
+                "execution_purpose": "empirical",
+                "evidence_class": "offline_transport_test",
+                "status": "success",
+            },
+        ],
+        queries_by_id={"q1": {"query_text": "hi", "language": "en"}},
+        annotations_by_query_id={
+            "q1": {
+                "intent": "general_knowledge",
+                "expected_answer_type": "short_text",
+                "evaluation_criteria": [],
+                "deterministic_checks": [],
+            }
+        },
+        rubric=rubric,
+        seed=1,
+    )
+    assert packets == []
+    assert mapping == []

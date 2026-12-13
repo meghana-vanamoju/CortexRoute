@@ -36,6 +36,14 @@ def _is_dev_label_evidence(obs: ExecutionObservation) -> bool:
     }
 
 
+def _is_real_empirical_attempt(obs: ExecutionObservation) -> bool:
+    purpose = getattr(obs, "execution_purpose", "empirical")
+    return purpose == "empirical" and obs.evidence_class in {
+        ObservationEvidenceClass.INFERENCE_OBSERVED,
+        ObservationEvidenceClass.FAILED_REAL_ATTEMPT,
+    }
+
+
 def derive_label(
     *,
     query_id: str,
@@ -53,17 +61,17 @@ def derive_label(
     for o in observations:
         if o.query_id != query_id:
             continue
-        if getattr(o, "execution_purpose", "empirical") != "empirical":
+        # Verification/sim/mock/offline-transport excluded from empirical workflows.
+        # Failed real empirical attempts retained for reliability/denominator metrics.
+        if not _is_real_empirical_attempt(o):
             continue
         obs_by_model[o.requested_model_key].append(o)
 
     eligible_obs = [
-        o
-        for o in observations
-        if o.query_id == query_id and getattr(o, "execution_purpose", "empirical") == "empirical"
+        o for o in observations if o.query_id == query_id and _is_real_empirical_attempt(o)
     ]
     has_real = any(_is_empirical(o) for o in eligible_obs)
-    has_dev = any(_is_dev_label_evidence(o) for o in eligible_obs)
+    has_dev = any(_is_dev_label_evidence(o) for o in observations if o.query_id == query_id)
     empirical = has_real
     if has_real and has_dev:
         # Do not mix evidence classes silently; treat as insufficient for empirical label.
@@ -274,7 +282,7 @@ def derive_label(
         label_policy_version=label_policy.version,
         generated_at_utc=datetime.now(UTC),
         eligible_models=tuple(eligible_models),
-        observations_used=tuple(o.observation_id for o in observations if o.query_id == query_id),
+        observations_used=tuple(o.observation_id for o in eligible_obs),
         assessments_used=tuple(a.assessment_id for a in assessments if a.query_id == query_id),
         model_outcomes=tuple(outcomes),
         suitable_models=tuple(suitable),

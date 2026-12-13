@@ -147,9 +147,14 @@ class ExecutionObservation(HashedRecord):
             "provider-reported"
         ):
             raise ValueError("provider_reported_cost must have provider-reported source")
-        expected = record_checksum(self.model_dump(mode="json"))
+        dumped = self.model_dump(mode="json")
+        expected = record_checksum(dumped)
         if self.checksum_sha256 != expected:
-            raise ValueError("checksum_sha256 does not match canonical record content")
+            # Legacy compat: pre-execution_purpose records were checksummed without this field.
+            legacy = dict(dumped)
+            legacy.pop("execution_purpose", None)
+            if record_checksum(legacy) != self.checksum_sha256:
+                raise ValueError("checksum_sha256 does not match canonical record content")
         return self
 
     @classmethod

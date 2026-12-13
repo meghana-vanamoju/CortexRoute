@@ -159,9 +159,13 @@ class ExperimentManifest(HashedRecord):
             raise ValueError("retries_enabled must be false for Stage 4A harness")
         if self.environment_policy.fallback_enabled:
             raise ValueError("fallback_enabled must be false for Stage 4A harness")
-        expected = record_checksum(self.model_dump(mode="json"))
+        dumped = self.model_dump(mode="json")
+        expected = record_checksum(dumped)
         if self.checksum_sha256 != expected:
-            raise ValueError("checksum_sha256 does not match canonical record content")
+            legacy = dict(dumped)
+            legacy.pop("execution_purpose", None)
+            if record_checksum(legacy) != self.checksum_sha256:
+                raise ValueError("checksum_sha256 does not match canonical record content")
         return self
 
     @classmethod
@@ -242,9 +246,13 @@ class AttemptReservation(HashedRecord):
             return self
         if self.updated_at_utc < self.created_at_utc:
             raise ValueError("updated_at_utc must not be before created_at_utc")
-        expected = record_checksum(self.model_dump(mode="json"))
+        dumped = self.model_dump(mode="json")
+        expected = record_checksum(dumped)
         if self.checksum_sha256 != expected:
-            raise ValueError("checksum_sha256 does not match canonical record content")
+            legacy = dict(dumped)
+            legacy.pop("execution_purpose", None)
+            if record_checksum(legacy) != self.checksum_sha256:
+                raise ValueError("checksum_sha256 does not match canonical record content")
         return self
 
     @classmethod
