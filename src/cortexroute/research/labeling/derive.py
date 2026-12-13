@@ -20,7 +20,12 @@ from cortexroute.research.schemas.observation import ExecutionObservation
 
 
 def _is_empirical(obs: ExecutionObservation) -> bool:
-    return obs.evidence_class == ObservationEvidenceClass.INFERENCE_OBSERVED
+    # Empirical labels require real inference evidence AND empirical purpose.
+    # Verification observations are auditable but never empirical training/benchmark evidence.
+    purpose = getattr(obs, "execution_purpose", "empirical")
+    return (
+        obs.evidence_class == ObservationEvidenceClass.INFERENCE_OBSERVED and purpose == "empirical"
+    )
 
 
 def _is_dev_label_evidence(obs: ExecutionObservation) -> bool:
@@ -46,11 +51,19 @@ def derive_label(
     assessments_by_obs = {a.observation_id: a for a in assessments}
     obs_by_model: dict[str, list[ExecutionObservation]] = defaultdict(list)
     for o in observations:
-        if o.query_id == query_id:
-            obs_by_model[o.requested_model_key].append(o)
+        if o.query_id != query_id:
+            continue
+        if getattr(o, "execution_purpose", "empirical") != "empirical":
+            continue
+        obs_by_model[o.requested_model_key].append(o)
 
-    has_real = any(_is_empirical(o) for o in observations if o.query_id == query_id)
-    has_dev = any(_is_dev_label_evidence(o) for o in observations if o.query_id == query_id)
+    eligible_obs = [
+        o
+        for o in observations
+        if o.query_id == query_id and getattr(o, "execution_purpose", "empirical") == "empirical"
+    ]
+    has_real = any(_is_empirical(o) for o in eligible_obs)
+    has_dev = any(_is_dev_label_evidence(o) for o in eligible_obs)
     empirical = has_real
     if has_real and has_dev:
         # Do not mix evidence classes silently; treat as insufficient for empirical label.

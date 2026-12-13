@@ -409,3 +409,48 @@ def test_verification_purpose_propagated_to_observation(tmp_path):
     # observation/response payloads should carry execution_purpose=verification
     payloads = [json.loads(x.read_text()) for x in resp_files]
     assert any(p.get("execution_purpose") == "verification" for p in payloads)
+
+
+def test_verification_observations_excluded_from_empirical_labeling():
+    from datetime import UTC, datetime
+
+    from cortexroute.domain import ProviderName
+    from cortexroute.research.labeling.derive import derive_label
+    from cortexroute.research.labeling.policy import LabelPolicy
+    from cortexroute.research.schemas.common import (
+        DatasetSplit,
+        EvidenceMode,
+        ObservationEvidenceClass,
+        ObservationStatus,
+    )
+    from cortexroute.research.schemas.observation import ExecutionObservation
+
+    obs = ExecutionObservation.build(
+        observation_id="obs-v",
+        experiment_id="exp-v",
+        query_id="q1",
+        repetition=1,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.REAL,
+        execution_purpose="verification",
+        evidence_class=ObservationEvidenceClass.INFERENCE_OBSERVED,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.SUCCESS,
+        config_hash="0" * 64,
+    )
+    label = derive_label(
+        query_id="q1",
+        dataset_version="pilot-v1",
+        split=DatasetSplit.TRAIN,
+        label_policy=LabelPolicy(policy_id="p1", version="v1"),
+        observations=[obs],
+        assessments=[],
+        eligible_models=["ollama/llama3.2:latest"],
+    )
+    d = label.model_dump(mode="json")
+    # verification must not count as empirical evidence
+    assert d.get("label_status") == "insufficient_evidence"
+    assert d.get("empirical") is False
+    assert d.get("suitable_models") == []
