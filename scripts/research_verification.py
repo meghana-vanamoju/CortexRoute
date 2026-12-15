@@ -290,6 +290,10 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             frozen_ref_hashes["frozen_pilot_report_sha256"] = sha256_file(
                 Path(args.frozen_pilot_report)
             )
+        if getattr(args, "frozen_pilot_duplicate_reviews", None):
+            frozen_ref_hashes["frozen_pilot_duplicate_reviews_sha256"] = sha256_file(
+                Path(getattr(args, "frozen_pilot_duplicate_reviews", None))
+            )
 
     binding = ExperimentInputBinding.build(
         binding_id=args.binding_id,
@@ -343,6 +347,16 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             else None,
             "validation_report_sha256": sha256_file(Path(args.frozen_pilot_report))
             if args.frozen_pilot_report
+            else None,
+            "duplicate_reviews_path": str(
+                Path(getattr(args, "frozen_pilot_duplicate_reviews", None))
+            )
+            if getattr(args, "frozen_pilot_duplicate_reviews", None)
+            else None,
+            "duplicate_reviews_sha256": sha256_file(
+                Path(getattr(args, "frozen_pilot_duplicate_reviews", None))
+            )
+            if getattr(args, "frozen_pilot_duplicate_reviews", None)
             else None,
             "note": (
                 "Frozen pilot reference bound for context only; "
@@ -594,6 +608,7 @@ def main() -> int:
     prep.add_argument("--frozen-pilot-annotations", default=None)
     prep.add_argument("--frozen-pilot-provenance", default=None)
     prep.add_argument("--frozen-pilot-report", default=None)
+    prep.add_argument("--frozen-pilot-duplicate-reviews", default=None)
     prep.set_defaults(func=cmd_prepare)
 
     pre = sub.add_parser("preflight", help="Offline preflight (NO DISPATCH)")
