@@ -176,6 +176,9 @@ def run_offline_preflight(
             binding=binding,
             base_dir=dataset_base_dir,
             strict_report_binding=strict_empirical,
+            allow_human_approved_ai=(
+                binding.dataset_provenance.declared_source_type.value == "human_approved"
+            ),
         )
     except ManifestBindingError as exc:
         issues.append(_issue("error", "binding_invalid", str(exc)))
