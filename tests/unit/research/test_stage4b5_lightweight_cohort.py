@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from cortexroute.domain import ProviderName
+from cortexroute.registry import load_model_registry
 from cortexroute.research.harness.preflight import INITIAL_RESEARCH_ALLOWLIST
 from cortexroute.research.harness.readiness import (
     LIGHTWEIGHT_COHORT_MODELS,
@@ -73,6 +74,18 @@ def test_lightweight_provider_pin_validation(model_key: str) -> None:
     )
     with pytest.raises(RealProviderSelectionError):
         validate_real_provider_pin(bad)
+
+
+def test_lightweight_models_in_packaged_registry() -> None:
+    registry = load_model_registry()
+    by_key = {m.model_key: m for m in registry.models}
+    for model_key in sorted(LIGHTWEIGHT_COHORT_MODELS):
+        assert model_key in by_key
+        spec = by_key[model_key]
+        assert spec.provider is ProviderName.OLLAMA
+        assert spec.provider_model_id == model_key.split("/", 1)[1]
+        assert spec.evidence.locally_observed is True
+        assert spec.evidence.inference_verified is False
 
 
 def test_heavy_models_still_deferred_not_deleted() -> None:
