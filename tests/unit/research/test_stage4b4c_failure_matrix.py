@@ -211,3 +211,93 @@ def test_execute_blocks_manifest_hash_mismatch_zero_dispatch(tmp_path: Path, mon
     assert "manifest hash mismatch" in str(exc.value).lower()
     assert calls["get"] == 0
     assert calls["post"] == 0
+
+
+def test_prepare_preflight_init_no_provider_dispatch(tmp_path: Path, monkeypatch) -> None:
+    """Prepare/preflight/init-evidence do not perform provider inference dispatch (no POST)."""
+    out = tmp_path / "out"
+    calls = {"get": 0, "post": 0}
+
+    class NoContact(_Client):
+        def get(self, *a, **k):
+            calls["get"] += 1
+            return super().get(*a, **k)
+
+        def post(self, *a, **k):
+            calls["post"] += 1
+            raise AssertionError("no provider dispatch expected")
+
+    monkeypatch.setattr(httpx, "Client", NoContact)
+
+    _prepare(out)
+    assert calls["post"] == 0
+
+    # preflight without identity check: no HTTP at all
+    pre = type("A", (), {})()
+    pre.manifest = str(out / "manifest.json")
+    pre.binding = str(out / "binding.json")
+    pre.dataset_dir = str(out)
+    pre.evidence_root = str((tmp_path / "evidence").resolve())
+    (tmp_path / "evidence").mkdir(mode=0o700)
+    pre.authorization = None
+    pre.model_key = None
+    pre.expected_model_digest = None
+    rc = rv.cmd_preflight(pre)
+    assert rc in (0, 2)  # may report issues; must not dispatch
+    assert calls["get"] == 0
+    assert calls["post"] == 0
+
+    # init-evidence: no HTTP
+    evidence_root = (tmp_path / "evidence2").resolve()
+    evidence_root.mkdir(mode=0o700)
+    _write_auth(out, evidence_root)
+    ini = type("A", (), {})()
+    ini.manifest = str(out / "manifest.json")
+    ini.binding = str(out / "binding.json")
+    ini.authorization = str(out / "auth.json")
+    ini.evidence_root = str(evidence_root)
+    ini.ledger = str(evidence_root / "ledger.jsonl")
+    ini.anchor = str(evidence_root / "ledger.anchor.json")
+    assert rv.cmd_init_evidence(ini) == 0
+    assert calls["get"] == 0
+    assert calls["post"] == 0
+
+
+def test_execute_refuses_invalid_auth_zero_dispatch(tmp_path: Path, monkeypatch) -> None:
+    """Invalid real-auth file is refused before identity check or provider dispatch."""
+    from pydantic import ValidationError
+
+    out = tmp_path / "out"
+    _prepare(out)
+    (out / "auth.json").write_text("{}", encoding="utf-8")
+    evidence_root = (tmp_path / "evidence").resolve()
+    evidence_root.mkdir(mode=0o700)
+
+    calls = {"get": 0, "post": 0}
+
+    class NoContact(_Client):
+        def get(self, *a, **k):
+            calls["get"] += 1
+            return super().get(*a, **k)
+
+        def post(self, *a, **k):
+            calls["post"] += 1
+            raise AssertionError("no dispatch expected")
+
+    monkeypatch.setattr(httpx, "Client", NoContact)
+
+    ex = type("A", (), {})()
+    ex.allow_real_dispatch = True
+    ex.manifest = str(out / "manifest.json")
+    ex.binding = str(out / "binding.json")
+    ex.authorization = str(out / "auth.json")
+    ex.dataset_dir = str(out)
+    ex.evidence_root = str(evidence_root)
+    ex.ledger = str(evidence_root / "ledger.jsonl")
+    ex.anchor = str(evidence_root / "ledger.anchor.json")
+    ex.runner_code_identity = "test-runner-code"
+    ex.runner_config_identity = "test-runner-config"
+    with pytest.raises((ValidationError, ValueError, SystemExit)):
+        rv.cmd_execute(ex)
+    assert calls["get"] == 0
+    assert calls["post"] == 0
