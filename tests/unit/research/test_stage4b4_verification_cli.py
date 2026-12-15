@@ -894,3 +894,14 @@ def test_prepare_binds_frozen_pilot_duplicate_reviews_when_provided(tmp_path: Pa
     assert ref["duplicate_reviews_sha256"]
     binding = json.loads((out / "binding.json").read_text())
     assert "frozen_pilot_duplicate_reviews_sha256" in binding["schema_versions"]
+
+
+def test_lightweight_models_have_verification_limits() -> None:
+    expected = {
+        "ollama/qwen2.5:0.5b": (2048, 120.0, 4096, 32),
+        "ollama/llama3.2:1b": (2048, 120.0, 4096, 32),
+        "ollama/qwen2.5:1.5b": (2048, 180.0, 4096, 32),
+    }
+    for model_key, limits in expected.items():
+        assert model_key in rv.SUPPORTED_MODELS
+        assert rv._limits_for_model(model_key) == limits
