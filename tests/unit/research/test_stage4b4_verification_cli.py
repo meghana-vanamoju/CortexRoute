@@ -89,6 +89,7 @@ def test_prepare_creates_verification_scope_and_binds_frozen_reference(tmp_path:
     args.frozen_pilot_annotations = str(frozen_a)
     args.frozen_pilot_provenance = None
     args.frozen_pilot_report = None
+    args.frozen_pilot_duplicate_reviews = None
     rc = rv.cmd_prepare(args)
     assert rc == 0
     manifest = json.loads((out / "manifest.json").read_text())
@@ -856,3 +857,40 @@ def test_execute_refuses_on_purpose_mismatch_and_invalid_auth(tmp_path: Path, mo
         pass
     else:
         raise AssertionError("expected")
+
+
+def test_prepare_binds_frozen_pilot_duplicate_reviews_when_provided(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    frozen_q = tmp_path / "fq.jsonl"
+    frozen_a = tmp_path / "fa.jsonl"
+    frozen_dr = tmp_path / "dr.json"
+    frozen_q.write_text("{}\n", encoding="utf-8")
+    frozen_a.write_text("{}\n", encoding="utf-8")
+    frozen_dr.write_text('{"reviews":[]}', encoding="utf-8")
+    args = type("A", (), {})()
+    args.out_dir = str(out)
+    args.experiment_id = "exp-v"
+    args.binding_id = "bind-v"
+    args.git_commit = "abc1234"
+    args.dataset_version = "pilot-v1"
+    args.model_key = "ollama/llama3.2:latest"
+    args.model_digest = "sha256:a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
+    args.max_output_tokens = 32
+    args.timeout_seconds = 120.0
+    args.allow_larger_output = False
+    args.resource_policy_ref = "rp-v1"
+    args.approval_id_placeholder = "PENDING-OWNER-APPROVAL"
+    args.approver_placeholder = "PENDING-OWNER"
+    args.frozen_pilot_queries = str(frozen_q)
+    args.frozen_pilot_annotations = str(frozen_a)
+    args.frozen_pilot_provenance = None
+    args.frozen_pilot_report = None
+    args.frozen_pilot_duplicate_reviews = str(frozen_dr)
+    rc = rv.cmd_prepare(args)
+    assert rc == 0
+    plan = json.loads((out / "evidence-plan" / "verification-scope.json").read_text())
+    ref = plan["frozen_pilot_reference"]
+    assert ref["duplicate_reviews_path"] == str(frozen_dr)
+    assert ref["duplicate_reviews_sha256"]
+    binding = json.loads((out / "binding.json").read_text())
+    assert "frozen_pilot_duplicate_reviews_sha256" in binding["schema_versions"]
