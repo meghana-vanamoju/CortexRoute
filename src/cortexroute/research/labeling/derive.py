@@ -20,7 +20,12 @@ from cortexroute.research.schemas.observation import ExecutionObservation
 
 
 def _is_empirical(obs: ExecutionObservation) -> bool:
-    return obs.evidence_class == ObservationEvidenceClass.INFERENCE_OBSERVED
+    # Empirical labels require real inference evidence AND empirical purpose.
+    # Verification observations are auditable but never empirical training/benchmark evidence.
+    purpose = getattr(obs, "execution_purpose", "empirical")
+    return (
+        obs.evidence_class == ObservationEvidenceClass.INFERENCE_OBSERVED and purpose == "empirical"
+    )
 
 
 def _is_dev_label_evidence(obs: ExecutionObservation) -> bool:
@@ -28,6 +33,14 @@ def _is_dev_label_evidence(obs: ExecutionObservation) -> bool:
         ObservationEvidenceClass.SIMULATED,
         ObservationEvidenceClass.MOCK_VERIFIED,
         ObservationEvidenceClass.OFFLINE_TRANSPORT_TEST,
+    }
+
+
+def _is_real_empirical_attempt(obs: ExecutionObservation) -> bool:
+    purpose = getattr(obs, "execution_purpose", "empirical")
+    return purpose == "empirical" and obs.evidence_class in {
+        ObservationEvidenceClass.INFERENCE_OBSERVED,
+        ObservationEvidenceClass.FAILED_REAL_ATTEMPT,
     }
 
 
@@ -46,10 +59,18 @@ def derive_label(
     assessments_by_obs = {a.observation_id: a for a in assessments}
     obs_by_model: dict[str, list[ExecutionObservation]] = defaultdict(list)
     for o in observations:
-        if o.query_id == query_id:
-            obs_by_model[o.requested_model_key].append(o)
+        if o.query_id != query_id:
+            continue
+        # Verification/sim/mock/offline-transport excluded from empirical workflows.
+        # Failed real empirical attempts retained for reliability/denominator metrics.
+        if not _is_real_empirical_attempt(o):
+            continue
+        obs_by_model[o.requested_model_key].append(o)
 
-    has_real = any(_is_empirical(o) for o in observations if o.query_id == query_id)
+    eligible_obs = [
+        o for o in observations if o.query_id == query_id and _is_real_empirical_attempt(o)
+    ]
+    has_real = any(_is_empirical(o) for o in eligible_obs)
     has_dev = any(_is_dev_label_evidence(o) for o in observations if o.query_id == query_id)
     empirical = has_real
     if has_real and has_dev:
@@ -261,7 +282,7 @@ def derive_label(
         label_policy_version=label_policy.version,
         generated_at_utc=datetime.now(UTC),
         eligible_models=tuple(eligible_models),
-        observations_used=tuple(o.observation_id for o in observations if o.query_id == query_id),
+        observations_used=tuple(o.observation_id for o in eligible_obs),
         assessments_used=tuple(a.assessment_id for a in assessments if a.query_id == query_id),
         model_outcomes=tuple(outcomes),
         suitable_models=tuple(suitable),

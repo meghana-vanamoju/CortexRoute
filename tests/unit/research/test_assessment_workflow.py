@@ -25,6 +25,8 @@ def test_blinded_packets_exclude_model_identity(tmp_path: Path) -> None:
                 "requested_model_key": "ollama/llama3.2:latest",
                 "requested_provider": "ollama",
                 "status": "success",
+                "evidence_class": "inference_observed",
+                "execution_purpose": "empirical",
                 "end_to_end_latency_ms": 123.0,
                 "estimated_cost": {"amount": "0.001", "currency": "USD"},
             }
@@ -53,7 +55,13 @@ def test_import_assessments_and_missing_evidence(tmp_path: Path) -> None:
     queries = read_jsonl(root / "data/research/fixtures/benchmark-queries.v1.jsonl")
     annotations = read_jsonl(root / "data/research/fixtures/query-annotations.v1.jsonl")
     observations = [
-        {"observation_id": "obs-1", "query_id": queries[0]["query_id"], "status": "success"}
+        {
+            "observation_id": "obs-1",
+            "query_id": queries[0]["query_id"],
+            "status": "success",
+            "evidence_class": "inference_observed",
+            "execution_purpose": "empirical",
+        }
     ]
     rubric = load_rubric(root / "configs/research/rubric.v1.json")
     packets, mapping = build_blinded_packets(
@@ -96,7 +104,13 @@ def test_import_detects_duplicate_assessment(tmp_path: Path) -> None:
     queries = read_jsonl(root / "data/research/fixtures/benchmark-queries.v1.jsonl")
     annotations = read_jsonl(root / "data/research/fixtures/query-annotations.v1.jsonl")
     observations = [
-        {"observation_id": "obs-1", "query_id": queries[0]["query_id"], "status": "success"}
+        {
+            "observation_id": "obs-1",
+            "query_id": queries[0]["query_id"],
+            "status": "success",
+            "evidence_class": "inference_observed",
+            "execution_purpose": "empirical",
+        }
     ]
     rubric = load_rubric(root / "configs/research/rubric.v1.json")
     packets, mapping = build_blinded_packets(

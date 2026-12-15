@@ -142,10 +142,22 @@ def test_stage4b1_offline_workflow(tmp_path: Path) -> None:
     obs_path = tmp_path / "observations.jsonl"
     write_jsonl(obs_path, observations, overwrite=True)
 
-    # 6) blinded assessment packets
+    # 6) blinded assessment packets (test fixture records; not real research evidence)
     rubric = load_rubric(root / "configs/research/rubric.v1.json")
+    packet_obs = []
+    for i, q in enumerate(queries[:2], start=1):
+        packet_obs.append(
+            {
+                "observation_id": f"obs-{i}",
+                "query_id": q["query_id"],
+                "requested_model_key": "ollama/llama3.2:latest",
+                "status": "success",
+                "execution_purpose": "empirical",
+                "evidence_class": "inference_observed",
+            }
+        )
     packets, mapping = build_blinded_packets(
-        observations=observations,
+        observations=packet_obs,
         queries_by_id={q["query_id"]: q for q in queries},
         annotations_by_query_id={a["query_id"]: a for a in annotations},
         rubric=rubric,

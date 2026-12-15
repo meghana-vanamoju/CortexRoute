@@ -73,7 +73,9 @@ class OllamaControlledTransport(ControlledRealTransportBase):
         started = time.perf_counter()
         try:
             with httpx.Client(
-                timeout=request.timeout_seconds or self._timeout_seconds, follow_redirects=False
+                timeout=request.timeout_seconds or self._timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
             ) as client:
                 resp = client.post(url, json=payload, headers=_json_headers())
         except httpx.TimeoutException as exc:
@@ -183,7 +185,9 @@ class GroqControlledTransport(ControlledRealTransportBase):
         started = time.perf_counter()
         try:
             with httpx.Client(
-                timeout=request.timeout_seconds or self._timeout_seconds, follow_redirects=False
+                timeout=request.timeout_seconds or self._timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
             ) as client:
                 resp = client.post(
                     request.endpoint, json=payload, headers=_json_headers(self._api_key)

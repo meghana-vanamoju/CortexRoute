@@ -58,6 +58,12 @@ def build_blinded_packets(
     """Return (assessor_packets, private_mapping). Assessor packets exclude model identity."""
     items = []
     for obs in observations:
+        # Only successful empirical real-inference observations enter quality-assessment packets.
+        # Verification/sim/mock/offline-transport evidence is excluded.
+        if str(obs.get("execution_purpose", "empirical")) != "empirical":
+            continue
+        if str(obs.get("evidence_class", "")) != "inference_observed":
+            continue
         qid = str(obs.get("query_id", ""))
         obs_id = str(obs.get("observation_id", ""))
         ann = annotations_by_query_id.get(qid, {})
