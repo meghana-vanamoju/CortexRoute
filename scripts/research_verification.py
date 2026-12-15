@@ -59,7 +59,13 @@ from cortexroute.research.storage import validate_external_evidence_dir  # noqa:
 VERIFICATION_PROMPT = "Reply with the word OK only."
 VERIFICATION_QUERY_ID = "q-verification-ok-001"
 VERIFICATION_ANNOTATION_ID = "a-verification-ok-001"
-SUPPORTED_MODELS = {"ollama/llama3.2:latest", "ollama/qwen3:8b"}
+SUPPORTED_MODELS = {
+    "ollama/llama3.2:latest",
+    "ollama/qwen3:8b",
+    "ollama/qwen2.5:0.5b",
+    "ollama/llama3.2:1b",
+    "ollama/qwen2.5:1.5b",
+}
 LOCAL_OLLAMA_ORIGIN = "http://127.0.0.1:11434"
 
 

@@ -112,6 +112,34 @@ _MODEL_EXECUTION_CAPS: dict[str, _ModelExecutionCap] = {
         keep_alive=0,
         think=False,
     ),
+    # Lightweight cohort (owner-authorized 2026-12-15): CPU-friendly, sequential only.
+    "ollama/qwen2.5:0.5b": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=256,
+        timeout_seconds=120.0,
+        min_available_ram_bytes=4 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=None,
+    ),
+    "ollama/llama3.2:1b": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=256,
+        timeout_seconds=120.0,
+        min_available_ram_bytes=4 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=None,
+    ),
+    "ollama/qwen2.5:1.5b": _ModelExecutionCap(
+        max_context_tokens=2048,
+        max_output_tokens=256,
+        timeout_seconds=180.0,
+        min_available_ram_bytes=4 * 1024 * 1024 * 1024,
+        max_swap_growth_bytes=512 * 1024 * 1024,
+        keep_alive=0,
+        think=None,
+    ),
 }
 
 
@@ -414,7 +442,13 @@ class RealEmpiricalRunner:
             is_offline = isinstance(self.transport, OfflineTestTransportBase)
             if is_offline:
                 # Offline controlled test transports: only explicitly supported local models.
-                if model not in {"ollama/llama3.2:latest", "ollama/qwen3:8b"}:
+                if model not in {
+                    "ollama/llama3.2:latest",
+                    "ollama/qwen3:8b",
+                    "ollama/qwen2.5:0.5b",
+                    "ollama/llama3.2:1b",
+                    "ollama/qwen2.5:1.5b",
+                }:
                     raise RealRunnerBlocked(
                         f"Model not supported in offline controlled test: {model}"
                     )
@@ -423,6 +457,9 @@ class RealEmpiricalRunner:
                 if model not in {
                     "ollama/llama3.2:latest",
                     "ollama/qwen3:8b",
+                    "ollama/qwen2.5:0.5b",
+                    "ollama/llama3.2:1b",
+                    "ollama/qwen2.5:1.5b",
                     "groq/openai/gpt-oss-20b",
                 }:
                     raise RealRunnerBlocked(

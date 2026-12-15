@@ -47,8 +47,23 @@ OLLAMA_LLAMA32_ENDPOINT = "http://127.0.0.1:11434"
 OLLAMA_LLAMA32_PROVIDER = ProviderName.OLLAMA
 
 OLLAMA_QWEN3_8B_MODEL_KEY = "ollama/qwen3:8b"
+
+# Lightweight cohort (owner-authorized 2026-12-15 scope revision).
+OLLAMA_QWEN25_05B_MODEL_KEY = "ollama/qwen2.5:0.5b"
+OLLAMA_LLAMA32_1B_MODEL_KEY = "ollama/llama3.2:1b"
+OLLAMA_QWEN25_15B_MODEL_KEY = "ollama/qwen2.5:1.5b"
+LIGHTWEIGHT_COHORT_MODELS: frozenset[str] = frozenset(
+    {OLLAMA_QWEN25_05B_MODEL_KEY, OLLAMA_LLAMA32_1B_MODEL_KEY, OLLAMA_QWEN25_15B_MODEL_KEY}
+)
+
 INITIAL_REAL_ARCHITECTURE_ALLOWLIST: frozenset[str] = frozenset(
-    {OLLAMA_LLAMA32_MODEL_KEY, OLLAMA_QWEN3_8B_MODEL_KEY}
+    {
+        OLLAMA_LLAMA32_MODEL_KEY,
+        OLLAMA_QWEN3_8B_MODEL_KEY,
+        OLLAMA_QWEN25_05B_MODEL_KEY,
+        OLLAMA_LLAMA32_1B_MODEL_KEY,
+        OLLAMA_QWEN25_15B_MODEL_KEY,
+    }
 )
 GROQ_GPT_OSS_20B_MODEL_KEY = "groq/openai/gpt-oss-20b"
 
@@ -142,8 +157,29 @@ def assess_provider_readiness(
             readiness=ReadinessClass.OFFLINE_IMPLEMENTATION_READY,
             dispatch_allowed=False,
             reason=(
-                "Ollama Llama 3.2 architecture is offline-implementation ready only; "
-                "operational prerequisites and separate owner authorization are required."
+                "Ollama Llama 3.2 (3B) architecture is offline-implementation ready only; "
+                "deferred in lightweight-cohort scope (resource pressure). No dispatch unless "
+                "separately re-authorized."
+            ),
+            blockers=(
+                "operational_prerequisites_unresolved",
+                "separate_owner_authorization_required",
+                "private_evidence_root_unapproved",
+                "local_integrity_trust_unaccepted",
+            ),
+        )
+
+    if model_key in LIGHTWEIGHT_COHORT_MODELS and provider is ProviderName.OLLAMA:
+        return ProviderReadinessAssessment(
+            provider=provider,
+            model_key=model_key,
+            readiness=ReadinessClass.OFFLINE_IMPLEMENTATION_READY,
+            dispatch_allowed=False,
+            reason=(
+                f"{model_key} is in owner-authorized lightweight cohort (2026-12-15). "
+                "Offline-implementation ready; real dispatch requires validated "
+                "manifest/binding/auth, resource gates, and explicit controlled-run "
+                "dispatch. Sequential only."
             ),
             blockers=(
                 "operational_prerequisites_unresolved",

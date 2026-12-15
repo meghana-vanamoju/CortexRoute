@@ -32,6 +32,9 @@ class AllowedRealProvider:
 
 
 OLLAMA_QWEN3_8B_MODEL_KEY = "ollama/qwen3:8b"
+OLLAMA_QWEN25_05B_MODEL_KEY = "ollama/qwen2.5:0.5b"
+OLLAMA_LLAMA32_1B_MODEL_KEY = "ollama/llama3.2:1b"
+OLLAMA_QWEN25_15B_MODEL_KEY = "ollama/qwen2.5:1.5b"
 GROQ_GPT_OSS_20B_MODEL_KEY = "groq/openai/gpt-oss-20b"
 GROQ_GPT_OSS_20B_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -46,6 +49,24 @@ ALLOWED_REAL_PROVIDERS: dict[str, AllowedRealProvider] = {
         provider=ProviderName.OLLAMA,
         model_key=OLLAMA_QWEN3_8B_MODEL_KEY,
         provider_model_id="qwen3:8b",
+        allowed_endpoint=OLLAMA_LLAMA32_ENDPOINT,
+    ),
+    OLLAMA_QWEN25_05B_MODEL_KEY: AllowedRealProvider(
+        provider=ProviderName.OLLAMA,
+        model_key=OLLAMA_QWEN25_05B_MODEL_KEY,
+        provider_model_id="qwen2.5:0.5b",
+        allowed_endpoint=OLLAMA_LLAMA32_ENDPOINT,
+    ),
+    OLLAMA_LLAMA32_1B_MODEL_KEY: AllowedRealProvider(
+        provider=ProviderName.OLLAMA,
+        model_key=OLLAMA_LLAMA32_1B_MODEL_KEY,
+        provider_model_id="llama3.2:1b",
+        allowed_endpoint=OLLAMA_LLAMA32_ENDPOINT,
+    ),
+    OLLAMA_QWEN25_15B_MODEL_KEY: AllowedRealProvider(
+        provider=ProviderName.OLLAMA,
+        model_key=OLLAMA_QWEN25_15B_MODEL_KEY,
+        provider_model_id="qwen2.5:1.5b",
         allowed_endpoint=OLLAMA_LLAMA32_ENDPOINT,
     ),
     GROQ_GPT_OSS_20B_MODEL_KEY: AllowedRealProvider(

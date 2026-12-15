@@ -22,6 +22,9 @@ ALLOWED_LOCAL_MODELS: frozenset[str] = frozenset(
     {
         "ollama/llama3.2:latest",
         "ollama/qwen3:8b",
+        "ollama/qwen2.5:0.5b",
+        "ollama/llama3.2:1b",
+        "ollama/qwen2.5:1.5b",
     }
 )
 ALLOWED_CLOUD_PROVIDERS: frozenset[ProviderName] = frozenset(
@@ -138,6 +141,63 @@ class ResourcePolicy:
     ) -> ResourcePolicy:
         return cls(
             model_key="ollama/qwen3:8b",
+            context_limit=context_limit,
+            output_limit=output_limit,
+            timeout_seconds=timeout_seconds,
+            min_available_ram_bytes=min_available_ram_bytes,
+            max_swap_growth_bytes=max_swap_growth_bytes,
+        )
+
+    @classmethod
+    def for_qwen25_05b(
+        cls,
+        *,
+        context_limit: int = 2048,
+        output_limit: int = 64,
+        timeout_seconds: float = 120.0,
+        min_available_ram_bytes: int = 4 * 1024**3,
+        max_swap_growth_bytes: int = 512 * 1024**2,
+    ) -> ResourcePolicy:
+        return cls(
+            model_key="ollama/qwen2.5:0.5b",
+            context_limit=context_limit,
+            output_limit=output_limit,
+            timeout_seconds=timeout_seconds,
+            min_available_ram_bytes=min_available_ram_bytes,
+            max_swap_growth_bytes=max_swap_growth_bytes,
+        )
+
+    @classmethod
+    def for_llama32_1b(
+        cls,
+        *,
+        context_limit: int = 2048,
+        output_limit: int = 64,
+        timeout_seconds: float = 120.0,
+        min_available_ram_bytes: int = 4 * 1024**3,
+        max_swap_growth_bytes: int = 512 * 1024**2,
+    ) -> ResourcePolicy:
+        return cls(
+            model_key="ollama/llama3.2:1b",
+            context_limit=context_limit,
+            output_limit=output_limit,
+            timeout_seconds=timeout_seconds,
+            min_available_ram_bytes=min_available_ram_bytes,
+            max_swap_growth_bytes=max_swap_growth_bytes,
+        )
+
+    @classmethod
+    def for_qwen25_15b(
+        cls,
+        *,
+        context_limit: int = 2048,
+        output_limit: int = 64,
+        timeout_seconds: float = 180.0,
+        min_available_ram_bytes: int = 4 * 1024**3,
+        max_swap_growth_bytes: int = 512 * 1024**2,
+    ) -> ResourcePolicy:
+        return cls(
+            model_key="ollama/qwen2.5:1.5b",
             context_limit=context_limit,
             output_limit=output_limit,
             timeout_seconds=timeout_seconds,
@@ -330,12 +390,20 @@ class VerificationPolicy:
         )
 
     @staticmethod
+    def _default_local_resource_policy(model_key: str) -> ResourcePolicy:
+        if model_key == "ollama/qwen3:8b":
+            return ResourcePolicy.for_qwen3()
+        if model_key == "ollama/qwen2.5:0.5b":
+            return ResourcePolicy.for_qwen25_05b()
+        if model_key == "ollama/llama3.2:1b":
+            return ResourcePolicy.for_llama32_1b()
+        if model_key == "ollama/qwen2.5:1.5b":
+            return ResourcePolicy.for_qwen25_15b()
+        return ResourcePolicy.for_llama3_2()
+
+    @staticmethod
     def dry_run_for(model_key: str = "ollama/llama3.2:latest") -> VerificationPolicy:
-        resource_policy = (
-            ResourcePolicy.for_qwen3()
-            if model_key == "ollama/qwen3:8b"
-            else ResourcePolicy.for_llama3_2()
-        )
+        resource_policy = VerificationPolicy._default_local_resource_policy(model_key)
         return VerificationPolicy(
             mode=VerificationMode.DRY_RUN,
             provider=ProviderName.OLLAMA,
@@ -353,11 +421,7 @@ class VerificationPolicy:
         expected_model_digest: str | None = None,
     ) -> VerificationPolicy:
         if resource_policy is None:
-            resource_policy = (
-                ResourcePolicy.for_qwen3()
-                if model_key == "ollama/qwen3:8b"
-                else ResourcePolicy.for_llama3_2()
-            )
+            resource_policy = VerificationPolicy._default_local_resource_policy(model_key)
         return VerificationPolicy(
             mode=VerificationMode.LOCAL,
             provider=ProviderName.OLLAMA,

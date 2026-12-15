@@ -56,7 +56,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cloud-authorized", action="store_true", help="Authorize this cloud invocation only."
     )
-    parser.add_argument("--resource-policy", choices=("llama3.2", "qwen3"))
+    parser.add_argument(
+        "--resource-policy",
+        choices=("llama3.2", "qwen3", "qwen25-05b", "llama32-1b", "qwen25-15b"),
+    )
     parser.add_argument("--timeout-seconds", type=float)
     parser.add_argument("--max-output-tokens", type=int)
     parser.add_argument("--max-context-tokens", type=int)
@@ -82,6 +85,12 @@ def _resource_policy(args: argparse.Namespace) -> ResourcePolicy | None:
     model_key = args.model
     if args.resource_policy == "qwen3" or model_key == "ollama/qwen3:8b":
         factory = ResourcePolicy.for_qwen3
+    elif args.resource_policy == "qwen25-05b" or model_key == "ollama/qwen2.5:0.5b":
+        factory = ResourcePolicy.for_qwen25_05b
+    elif args.resource_policy == "llama32-1b" or model_key == "ollama/llama3.2:1b":
+        factory = ResourcePolicy.for_llama32_1b
+    elif args.resource_policy == "qwen25-15b" or model_key == "ollama/qwen2.5:1.5b":
+        factory = ResourcePolicy.for_qwen25_15b
     else:
         factory = ResourcePolicy.for_llama3_2
 
