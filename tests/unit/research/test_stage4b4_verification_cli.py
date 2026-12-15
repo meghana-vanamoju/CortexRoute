@@ -764,3 +764,95 @@ def test_init_evidence_refuses_partial_existing_state(tmp_path: Path) -> None:
         assert "partial" in str(e).lower() or "refusing" in str(e).lower()
     else:
         raise AssertionError("expected refusal")
+
+
+def test_execute_refuses_on_purpose_mismatch_and_invalid_auth(tmp_path: Path, monkeypatch) -> None:
+    out = tmp_path / "out"
+    args = type("A", (), {})()
+    args.out_dir = str(out)
+    args.experiment_id = "exp-v"
+    args.binding_id = "bind-v"
+    args.git_commit = "abc1234"
+    args.dataset_version = "pilot-v1"
+    args.model_key = "ollama/llama3.2:latest"
+    args.model_digest = "sha256:a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
+    args.max_output_tokens = 32
+    args.timeout_seconds = 120.0
+    args.allow_larger_output = False
+    args.resource_policy_ref = "rp-v1"
+    args.approval_id_placeholder = "PENDING-OWNER-APPROVAL"
+    args.approver_placeholder = "PENDING-OWNER"
+    args.frozen_pilot_queries = None
+    args.frozen_pilot_annotations = None
+    args.frozen_pilot_provenance = None
+    args.frozen_pilot_report = None
+    assert rv.cmd_prepare(args) == 0
+    manifest = rv.ExperimentManifest.model_validate(json.loads((out / "manifest.json").read_text()))
+    binding = rv.ExperimentInputBinding.model_validate(
+        json.loads((out / "binding.json").read_text())
+    )
+    evidence_root = (tmp_path / "evidence").resolve()
+    evidence_root.mkdir(mode=0o700)
+    auth = _make_test_auth(manifest, binding, evidence_root)
+    policy = rv.AccountingPolicyBinding.from_authorization(
+        manifest=manifest, binding=binding, authorization=auth
+    )
+    payload = auth.model_dump(mode="json")
+    payload["accounting_policy_sha256"] = policy.checksum_sha256
+    payload["checksum_sha256"] = "0" * 64
+    from cortexroute.research.ids import record_checksum as _rc
+
+    tmp = rv.ResearchRealExecutionAuthorization.model_validate(
+        payload, context={"skip_checksum": True}
+    )
+    payload["checksum_sha256"] = _rc(tmp.model_dump(mode="json"))
+    auth = rv.ResearchRealExecutionAuthorization.model_validate(payload)
+    (out / "auth.json").write_text(json.dumps(auth.model_dump(mode="json")), encoding="utf-8")
+
+    # purpose mismatch: change manifest to empirical
+    bad_manifest = json.loads((out / "manifest.json").read_text())
+    bad_manifest["execution_purpose"] = "empirical"
+    # recompute checksum to make it schema-valid but wrong purpose
+    from cortexroute.research.ids import record_checksum as _rc2
+
+    bad_manifest["checksum_sha256"] = "0" * 64
+    bad_manifest["checksum_sha256"] = _rc2(
+        {k: v for k, v in bad_manifest.items() if k != "checksum_sha256"}
+    )
+    (out / "bad_manifest.json").write_text(json.dumps(bad_manifest), encoding="utf-8")
+
+    ex = type("A", (), {})()
+    ex.allow_real_dispatch = True
+    ex.manifest = str(out / "bad_manifest.json")
+    ex.binding = str(out / "binding.json")
+    ex.authorization = str(out / "auth.json")
+    ex.dataset_dir = str(out)
+    ex.evidence_root = str(evidence_root)
+    ex.ledger = str(evidence_root / "ledger.jsonl")
+    ex.anchor = str(evidence_root / "ledger.anchor.json")
+    ex.runner_code_identity = "test-runner-code"
+    ex.runner_config_identity = "test-runner-config"
+    called = {"n": 0}
+    monkeypatch.setattr(
+        rv,
+        "_identity_check",
+        lambda *a, **k: called.__setitem__("n", called["n"] + 1) or {"ok": True},
+    )
+    try:
+        rv.cmd_execute(ex)
+    except SystemExit as e:
+        assert "verification" in str(e).lower()
+    else:
+        raise AssertionError("expected refusal")
+    assert called["n"] == 0  # blocked before identity/dispatch
+
+    # invalid auth file
+    (out / "bad_auth.json").write_text("{}", encoding="utf-8")
+    ex.manifest = str(out / "manifest.json")
+    ex.authorization = str(out / "bad_auth.json")
+    try:
+        rv.cmd_execute(ex)
+    except (SystemExit, ValueError, TypeError):
+        pass
+    else:
+        raise AssertionError("expected")

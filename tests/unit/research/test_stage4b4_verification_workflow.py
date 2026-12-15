@@ -456,6 +456,7 @@ def test_verification_observations_excluded_from_empirical_labeling():
     assert d.get("label_status") == "insufficient_evidence"
     assert d.get("empirical") is False
     assert d.get("suitable_models") == []
+    assert d.get("observations_used") == []
 
 
 def test_historical_observation_without_purpose_defaults_empirical():
@@ -802,3 +803,77 @@ def test_sim_mock_offline_transport_excluded_from_empirical_labeling_and_packets
     )
     assert packets == []
     assert mapping == []
+
+
+def test_tampered_execution_purpose_rejected_for_observation_and_manifest() -> None:
+    from datetime import UTC, datetime
+
+    import pytest
+    from pydantic import ValidationError
+
+    from cortexroute.domain import ProviderName
+    from cortexroute.research.schemas.common import (
+        EvidenceMode,
+        ObservationEvidenceClass,
+        ObservationStatus,
+    )
+    from cortexroute.research.schemas.manifest import ExperimentManifest
+    from cortexroute.research.schemas.observation import ExecutionObservation
+
+    obs = ExecutionObservation.build(
+        observation_id="obs-old",
+        experiment_id="exp-old",
+        query_id="q1",
+        repetition=1,
+        requested_model_key="ollama/llama3.2:latest",
+        requested_provider=ProviderName.OLLAMA,
+        execution_mode=EvidenceMode.REAL,
+        evidence_class=ObservationEvidenceClass.INFERENCE_OBSERVED,
+        started_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        ended_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        status=ObservationStatus.SUCCESS,
+        config_hash="0" * 64,
+    )
+    bad = obs.model_dump(mode="json")
+    bad["execution_purpose"] = "verification"  # tamper
+    with pytest.raises(ValidationError):
+        ExecutionObservation.model_validate(bad)
+
+    # manifest tamper: remove purpose but keep original checksum
+    manifest = ExperimentManifest.build(
+        experiment_id="exp-old",
+        git_commit="abc1234",
+        dataset_version="pilot-v1",
+        query_manifest_ref="q.jsonl",
+        allowed_models=("ollama/llama3.2:latest",),
+        allowed_providers=("ollama",),
+        execution_mode="simulation",
+        execution_purpose="verification",
+        authorization={
+            "approval_id": "a1",
+            "approver": "owner",
+            "scope": "s",
+            "expires_at_utc": "2099-01-01T00:00:00Z",
+            "dry_run": True,
+        },
+        limits={
+            "max_requests": 1,
+            "max_requests_per_model": {},
+            "max_estimated_cost_usd_per_request": "0",
+            "max_estimated_cost_usd_aggregate": "0",
+            "timeout_seconds": 30,
+            "max_input_chars": 10,
+            "max_output_tokens": 1,
+            "cloud_concurrency": 1,
+        },
+        pricing_snapshot_ref=None,
+        random_seed=1,
+        repetitions=1,
+        environment_policy={},
+        created_at_utc="2026-01-01T00:00:00Z",
+    )
+    tampered = manifest.model_dump(mode="json")
+    tampered.pop("execution_purpose", None)
+    # keep original checksum (computed with purpose=verification) - should fail
+    with pytest.raises(ValidationError):
+        ExperimentManifest.model_validate(tampered)
