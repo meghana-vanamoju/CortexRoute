@@ -20,6 +20,7 @@ from cortexroute.registry import (
 )
 
 RETRIEVAL_DATE = date(2026, 11, 29)
+LIGHTWEIGHT_RETRIEVAL_DATE = date(2026, 12, 15)
 
 
 def _copy_resources(tmp_path: Path) -> tuple[Path, Path]:
@@ -44,7 +45,7 @@ def test_packaged_registry_loads_without_cwd_dependency(tmp_path: Path, monkeypa
     assert registry.schema_version == "1.0"
     assert registry.registry_version == "v1"
     assert registry.provider_metadata_version == "v1"
-    assert len(registry.models) == 13
+    assert len(registry.models) == 16
     assert len(registry.providers) == 5
 
 
@@ -188,7 +189,7 @@ def test_registry_entries_have_explicit_evidence_and_no_pricing() -> None:
     registry = load_model_registry()
 
     for model in registry.models:
-        assert model.retrieved_at == RETRIEVAL_DATE
+        assert model.retrieved_at in {RETRIEVAL_DATE, LIGHTWEIGHT_RETRIEVAL_DATE}
         assert model.pricing_snapshot_id is None
         assert model.evidence.account_accessible is False
         assert model.evidence.inference_verified is False
