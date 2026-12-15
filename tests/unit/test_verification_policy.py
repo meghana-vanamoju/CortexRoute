@@ -17,6 +17,12 @@ from cortexroute.verification import (
     VerificationMode,
     VerificationPolicy,
 )
+from cortexroute.verification.policy import (
+    HARD_MAX_CONCURRENCY,
+    HARD_MAX_REQUESTS,
+    HARD_MAX_SWAP_GROWTH_BYTES,
+    HARD_MIN_AVAILABLE_RAM_BYTES,
+)
 
 
 def test_default_simulation_policy_does_not_execute() -> None:
@@ -138,7 +144,30 @@ def test_allowed_sets_are_exact() -> None:
     assert ALLOWED_LOCAL_MODELS == {
         "ollama/llama3.2:latest",
         "ollama/qwen3:8b",
+        # Owner-authorized lightweight cohort (2026-12-15 scope revision).
+        "ollama/qwen2.5:0.5b",
+        "ollama/llama3.2:1b",
+        "ollama/qwen2.5:1.5b",
     }
+
+
+@pytest.mark.parametrize(
+    "model_key,factory",
+    [
+        ("ollama/qwen2.5:0.5b", ResourcePolicy.for_qwen25_05b),
+        ("ollama/llama3.2:1b", ResourcePolicy.for_llama32_1b),
+        ("ollama/qwen2.5:1.5b", ResourcePolicy.for_qwen25_15b),
+    ],
+)
+def test_lightweight_resource_policies_within_safeguards(model_key: str, factory: object) -> None:
+    policy = factory()  # type: ignore[operator]
+    assert policy.model_key == model_key
+    assert policy.min_available_ram_bytes >= HARD_MIN_AVAILABLE_RAM_BYTES
+    assert policy.max_swap_growth_bytes <= HARD_MAX_SWAP_GROWTH_BYTES
+    assert policy.max_concurrency == HARD_MAX_CONCURRENCY
+    assert policy.max_requests == HARD_MAX_REQUESTS
+    assert VerificationPolicy.dry_run_for(model_key).model_key == model_key
+    assert VerificationPolicy.local_authorized_for(model_key).model_key == model_key
 
 
 def test_validate_rejects_cloud_provider() -> None:

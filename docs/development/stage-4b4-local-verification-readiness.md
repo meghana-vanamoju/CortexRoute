@@ -1,13 +1,14 @@
 # Stage 4B.4 Local Verification Readiness (Engineering)
 
-Status: engineering readiness artifact only. No actual inference executed. No real authorization artifacts created.
+Status: engineering readiness + operational workflow artifact. Historical Llama 3B verification evidence and failed/uncertain pilot attempt are preserved separately; active cohort is the lightweight inventory below. This document does not authorize execution by itself.
 
-## Primary local-only model pair (authorized for engineering support)
+## Active lightweight cohort (owner scope revision 2026-12-15)
 
-- `ollama/llama3.2:latest` (local Ollama, no API billing)
-- `ollama/qwen3:8b` (local Ollama, no API billing)
+- `ollama/qwen2.5:0.5b` (local Ollama, no API billing)
+- `ollama/llama3.2:1b` (local Ollama, no API billing)
+- `ollama/qwen2.5:1.5b` (local Ollama, no API billing)
 
-Sequential execution only (`concurrency=1`). One model at a time. No parallel model load.
+Deferred (not deleted): `ollama/llama3.2:latest` (3B), `ollama/qwen3:8b`. Sequential execution only (`concurrency=1`). One model at a time. No parallel model load, no interference with other running projects/services.
 
 Cloud providers remain fail-closed: Groq (financial bound unresolved), Gemini (deferred/financial bound unresolved), OpenRouter (availability deferred).
 
@@ -21,16 +22,16 @@ Verification requests are not measured pilot observations.
 
 ## Model-specific execution ceilings (code-enforced)
 
-| Field | llama3.2:latest | qwen3:8b |
-|---|---:|---:|
-| Endpoint | `http://127.0.0.1:11434/api/generate` | same |
-| max context (`num_ctx`) | <= 2048 | <= 2048 |
-| max output (`num_predict`) | <= 512 | <= 256 |
-| timeout | <= 120s | <= 180s |
-| min available RAM | >= 4096 MiB | >= 8192 MiB |
-| max swap growth | <= 512 MiB | <= 512 MiB |
-| keep_alive | 0 | 0 |
-| think | not sent | false (explicit) |
+| Field | qwen2.5:0.5b | llama3.2:1b | qwen2.5:1.5b | (deferred) llama3.2:latest | (deferred) qwen3:8b |
+|---|---:|---:|---:|---:|---:|
+| Endpoint | `http://127.0.0.1:11434/api/generate` | same | same | same | same |
+| max context (`num_ctx`) | <= 2048 | <= 2048 | <= 2048 | <= 2048 | <= 2048 |
+| max output (`num_predict`) | <= 256 | <= 256 | <= 256 | <= 512 | <= 256 |
+| timeout | <= 120s | <= 120s | <= 180s | <= 120s | <= 180s |
+| min available RAM | >= 4096 MiB | >= 4096 MiB | >= 4096 MiB | >= 4096 MiB | >= 8192 MiB |
+| max swap growth | <= 512 MiB | <= 512 MiB | <= 512 MiB | <= 512 MiB | <= 512 MiB |
+| keep_alive | 0 | 0 | 0 | 0 | 0 |
+| think | not sent | not sent | not sent | not sent | false (explicit) |
 
 Safety ceilings are not pilot generation budgets.
 
@@ -41,11 +42,15 @@ Safety ceilings are not pilot generation budgets.
 - context 2048, output 32, timeout 120s, min RAM 4096 MiB, max swap growth 512 MiB, concurrency 1, keep_alive 0.
 - Pin exact model digest at authorization time.
 
-### Scope B — qwen3:8b
+### Scope B — qwen3:8b (deferred; historical)
 - 1 request, 0 warmup, prompt: `Reply with the word OK only.`
 - context 2048, output 64, timeout 180s, min RAM 8192 MiB, max swap growth 512 MiB, concurrency 1, keep_alive 0, think=false.
-- Pin exact model digest at authorization time.
-- Run only when no other model loaded (`ollama ps` empty) and RAM preconditions satisfied.
+- Not dispatched in current scope; prep evidence preserved.
+
+### Scope C — lightweight cohort (active)
+- Per model: 1 request, 0 warmup, prompt: `Reply with the word OK only.`
+- context 2048, output 32, timeout 120s (180s for 1.5B), min RAM 4096 MiB, max swap growth 512 MiB, concurrency 1, keep_alive 0.
+- Record actual memory/swap/latency/usage; run sequentially; recapture digest at authorization.
 
 For both: approved private evidence root; manifest/binding/report/accounting SHA pins; runner code/config identity; anchored integrity acceptance; short expiry; stop on mismatch/timeout/resource pressure/uncertainty/missing usage.
 

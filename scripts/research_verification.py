@@ -59,7 +59,13 @@ from cortexroute.research.storage import validate_external_evidence_dir  # noqa:
 VERIFICATION_PROMPT = "Reply with the word OK only."
 VERIFICATION_QUERY_ID = "q-verification-ok-001"
 VERIFICATION_ANNOTATION_ID = "a-verification-ok-001"
-SUPPORTED_MODELS = {"ollama/llama3.2:latest", "ollama/qwen3:8b"}
+SUPPORTED_MODELS = {
+    "ollama/llama3.2:latest",
+    "ollama/qwen3:8b",
+    "ollama/qwen2.5:0.5b",
+    "ollama/llama3.2:1b",
+    "ollama/qwen2.5:1.5b",
+}
 LOCAL_OLLAMA_ORIGIN = "http://127.0.0.1:11434"
 
 
@@ -166,6 +172,10 @@ def _limits_for_model(model_key: str) -> tuple[int, float, int, int]:
         return 2048, 120.0, 4096, 32
     if model_key == "ollama/qwen3:8b":
         return 2048, 180.0, 8192, 64
+    if model_key in {"ollama/qwen2.5:0.5b", "ollama/llama3.2:1b"}:
+        return 2048, 120.0, 4096, 32
+    if model_key == "ollama/qwen2.5:1.5b":
+        return 2048, 180.0, 4096, 32
     raise SystemExit(f"Unsupported model_key: {model_key}")
 
 
