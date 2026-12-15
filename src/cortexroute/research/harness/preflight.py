@@ -46,6 +46,10 @@ INITIAL_RESEARCH_ALLOWLIST: frozenset[str] = frozenset(
         "ollama/llama3.2:latest",
         "ollama/phi4-mini:latest",
         "ollama/qwen3:8b",
+        # Owner-authorized lightweight cohort (2026-12-15 scope revision).
+        "ollama/qwen2.5:0.5b",
+        "ollama/llama3.2:1b",
+        "ollama/qwen2.5:1.5b",
         "groq/openai/gpt-oss-20b",
     }
 )

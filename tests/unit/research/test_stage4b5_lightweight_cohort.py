@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from cortexroute.domain import ProviderName
+from cortexroute.research.harness.preflight import INITIAL_RESEARCH_ALLOWLIST
 from cortexroute.research.harness.readiness import (
     LIGHTWEIGHT_COHORT_MODELS,
     ReadinessClass,
@@ -36,6 +37,7 @@ _DIGESTS = {
 
 @pytest.mark.parametrize("model_key", sorted(LIGHTWEIGHT_COHORT_MODELS))
 def test_lightweight_readiness(model_key: str) -> None:
+    assert model_key in INITIAL_RESEARCH_ALLOWLIST
     assessment = assess_provider_readiness(provider=ProviderName.OLLAMA, model_key=model_key)
     assert assessment.readiness == ReadinessClass.OFFLINE_IMPLEMENTATION_READY
     assert assessment.dispatch_allowed is False
