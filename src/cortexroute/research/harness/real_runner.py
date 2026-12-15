@@ -487,7 +487,12 @@ class RealEmpiricalRunner:
                 raise RealRunnerBlocked("Authorization max_swap_growth_bytes exceeds model ceiling")
         # Bindings and actual inputs
         load_and_validate_bound_inputs(
-            manifest=self.manifest, binding=self.binding, base_dir=self.dataset_base_dir
+            manifest=self.manifest,
+            binding=self.binding,
+            base_dir=self.dataset_base_dir,
+            allow_human_approved_ai=(
+                self.binding.dataset_provenance.declared_source_type.value == "human_approved"
+            ),
         )
 
     def _write_immutable_json(self, path: Path, payload: dict[str, Any]) -> str:

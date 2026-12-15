@@ -372,6 +372,9 @@ class AuthorizedResearchRunner:
             binding=self.binding,
             base_dir=self.dataset_base_dir,
             strict_report_binding=True,
+            allow_human_approved_ai=(
+                self.binding.dataset_provenance.declared_source_type.value == "human_approved"
+            ),
         )
         policy = AccountingPolicyBinding.from_authorization(
             manifest=self.manifest, binding=self.binding, authorization=self.authorization
