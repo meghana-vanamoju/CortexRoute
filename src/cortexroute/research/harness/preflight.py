@@ -32,6 +32,11 @@ from cortexroute.research.harness.manifest_binding import (
     load_and_validate_bound_inputs,
     sha256_file,
 )
+from cortexroute.research.harness.real_authorization import (
+    RealAuthorizationError,
+    ResearchRealExecutionAuthorization,
+    validate_real_authorization_for_manifest,
+)
 from cortexroute.research.schemas.common import SensitivityClass
 from cortexroute.research.schemas.manifest import ExperimentManifest
 from cortexroute.research.storage import EvidenceStorageError, validate_external_evidence_dir
@@ -138,7 +143,7 @@ def run_offline_preflight(
     *,
     manifest: ExperimentManifest,
     binding: ExperimentInputBinding,
-    authorization: ResearchExecutionAuthorization | None,
+    authorization: ResearchExecutionAuthorization | ResearchRealExecutionAuthorization | None,
     dataset_base_dir: Path,
     evidence_root: Path,
     repo_root: Path | None = None,
@@ -182,16 +187,33 @@ def run_offline_preflight(
         issues.append(_issue("error", "authorization_missing", "Authorization is required"))
     else:
         try:
-            validate_authorization_for_manifest(
-                authorization,
-                manifest,
-                binding_sha256=binding.checksum_sha256,
-                query_dataset_sha256=binding.query_dataset_sha256,
-                annotation_dataset_sha256=binding.annotation_dataset_sha256,
-                approved_evidence_root=evidence_root,
-                now_utc=now,
-            )
-        except AuthorizationError as exc:
+            if isinstance(authorization, ResearchRealExecutionAuthorization):
+                if binding.validation_report_sha256 is None:
+                    raise RealAuthorizationError(
+                        "Binding validation_report_sha256 is required for real authorization"
+                    )
+                validate_real_authorization_for_manifest(
+                    authorization,
+                    manifest,
+                    binding_sha256=binding.checksum_sha256,
+                    query_dataset_sha256=binding.query_dataset_sha256,
+                    annotation_dataset_sha256=binding.annotation_dataset_sha256,
+                    validation_report_sha256=binding.validation_report_sha256,
+                    accounting_policy_sha256=getattr(authorization, "accounting_policy_sha256", ""),
+                    approved_evidence_root=evidence_root,
+                    now_utc=now,
+                )
+            else:
+                validate_authorization_for_manifest(
+                    authorization,
+                    manifest,
+                    binding_sha256=binding.checksum_sha256,
+                    query_dataset_sha256=binding.query_dataset_sha256,
+                    annotation_dataset_sha256=binding.annotation_dataset_sha256,
+                    approved_evidence_root=evidence_root,
+                    now_utc=now,
+                )
+        except (AuthorizationError, RealAuthorizationError) as exc:
             issues.append(_issue("error", "authorization_invalid", str(exc)))
         except Exception as exc:  # noqa: BLE001
             issues.append(_issue("error", "authorization_check_failed", str(exc)))
@@ -315,7 +337,10 @@ def run_offline_preflight(
         issues.append(_issue("error", "budget_invalid", "Budget limits not parseable"))
 
     # Warm-up allowance
-    if authorization is not None and authorization.approved_warmup_requests > 0:
+    approved_warmups = getattr(authorization, "approved_warmup_requests", None)
+    if approved_warmups is None and authorization is not None:
+        approved_warmups = getattr(authorization, "configured_warmup_requests", 0)
+    if authorization is not None and (approved_warmups or 0) > 0:
         if "warmup" not in authorization.execution_scope.lower():
             issues.append(
                 _issue("error", "warmup_unapproved", "Warm-up requests not in authorized scope")

@@ -240,7 +240,8 @@ def validate_authorization_for_manifest(
 
     if auth.max_total_requests > manifest.limits.max_requests:
         raise AuthorizationError("Authorization max_total_requests exceeds manifest limit")
-    if auth.max_input_chars > manifest.limits.max_input_chars:
+    max_input_chars = getattr(auth, "max_input_chars", None)
+    if max_input_chars is not None and max_input_chars > manifest.limits.max_input_chars:
         raise AuthorizationError("Authorization max_input_chars exceeds manifest limit")
     if auth.max_output_tokens > manifest.limits.max_output_tokens:
         raise AuthorizationError("Authorization max_output_tokens exceeds manifest limit")
@@ -261,11 +262,14 @@ def validate_authorization_for_manifest(
         if manifest_limit is not None and limit > manifest_limit:
             raise AuthorizationError("Authorization per-model limit exceeds manifest limit")
 
-    if auth.approved_warmup_requests > 0:
+    approved_warmups = getattr(auth, "approved_warmup_requests", None)
+    if approved_warmups is None:
+        approved_warmups = getattr(auth, "configured_warmup_requests", 0)
+    if (approved_warmups or 0) > 0:
         # Warm-ups must be explicitly allowed and within total request budget.
         if "warmup" not in auth.execution_scope.lower():
             raise AuthorizationError("Unapproved warm-up requests")
-        if auth.approved_warmup_requests > auth.max_total_requests:
+        if (approved_warmups or 0) > auth.max_total_requests:
             raise AuthorizationError("Warm-up requests exceed max_total_requests")
 
     if not auth.operator_confirmation:

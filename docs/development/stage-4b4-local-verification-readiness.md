@@ -49,7 +49,7 @@ Safety ceilings are not pilot generation budgets.
 
 For both: approved private evidence root; manifest/binding/report/accounting SHA pins; runner code/config identity; anchored integrity acceptance; short expiry; stop on mismatch/timeout/resource pressure/uncertainty/missing usage.
 
-## Exact supported workflow (programmatic; no active auth created)
+## Exact supported workflow (programmatic/CLI; no active auth created)
 
 1. Freeze/identify approved dataset refs and compute SHA256s (`sha256_file` / binding checksums).
 2. Build `ExperimentManifest` (REAL mode, allowlisted model, limits, no retries/fallback).
@@ -60,7 +60,16 @@ For both: approved private evidence root; manifest/binding/report/accounting SHA
 7. Construct `RealEmpiricalRunner` with `OllamaControlledTransport()`, `allow_real_dispatch=True` (only after auth), runner identities, and approved evidence root.
 8. Execute only after owner authorization is present and preconditions pass. Treat any uncertain state as blocking.
 
-No CLI command currently wraps this end-to-end real execution path; use the harness modules above.
+CLI wrapper (no dispatch in prepare/preflight): `scripts/research_verification.py`.
+
+- Prepare (NO DISPATCH): `uv run python scripts/research_verification.py prepare --out-dir <dir> --experiment-id <id> --binding-id <id> --git-commit <sha> --dataset-version pilot-v1 --model-key ollama/llama3.2:latest --model-digest sha256:<64-hex-manifest-digest> --max-output-tokens 32 --timeout-seconds 120 --resource-policy-ref <ref> --frozen-pilot-queries <path> --frozen-pilot-annotations <path> [--frozen-pilot-provenance <path>] [--frozen-pilot-report <path>]`
+- Preflight (NO DISPATCH; optional local read-only identity check): `uv run python scripts/research_verification.py preflight --manifest <dir>/manifest.json --binding <dir>/binding.json --dataset-dir <dir> --evidence-root <approved-private-root> [--authorization <auth.json>] [--model-key ollama/llama3.2:latest --expected-model-digest <64-hex>]`
+- Init evidence (NO DISPATCH; requires real/test authorization artifact): `uv run python scripts/research_verification.py init-evidence --manifest <dir>/manifest.json --binding <dir>/binding.json --authorization <auth.json> --evidence-root <approved-private-root> --ledger <approved-private-root>/ledger.jsonl --anchor <approved-private-root>/ledger.anchor.json`
+- Execute (FAIL-CLOSED; requires real owner-approved auth + explicit dispatch): `uv run python scripts/research_verification.py execute --manifest <dir>/manifest.json --binding <dir>/binding.json --authorization <owner-approved-real-auth.json> --dataset-dir <dir> --evidence-root <approved-private-root> --ledger <approved-private-root>/ledger.jsonl --anchor <approved-private-root>/ledger.anchor.json --runner-code-identity <id> --runner-config-identity <id> --allow-real-dispatch`
+
+Identity check is read-only (`GET /api/tags`, no redirects, no env proxies) and compares the local manifest digest; it does not load models or run inference. CLI performs pre-dispatch and post-dispatch identity checks and fails if post-dispatch drift is detected. Served digest is not independently attested unless separately captured.
+
+Evidence inspection (after authorized run): inspect `<evidence-root>/ledger.jsonl`, `<evidence-root>/ledger.anchor.json`, policy/integrity json files, and runner-produced observation/response records; confirm `execution_purpose=verification` and do not treat as empirical pilot evidence.
 
 ## Known limitations / blockers
 

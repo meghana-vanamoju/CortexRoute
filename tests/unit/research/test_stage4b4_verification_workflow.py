@@ -68,6 +68,8 @@ def test_prepare_creates_verification_only_scope_no_dispatch(tmp_path):
         "pilot-v1",
         "--model-key",
         "ollama/llama3.2:latest",
+        "--model-digest",
+        "sha256:a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
         "--resource-policy-ref",
         "policy-v1",
     ]
