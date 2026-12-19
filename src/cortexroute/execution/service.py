@@ -303,7 +303,7 @@ class RoutingExecutionService:
             else "No eligible model could execute the request",
             attempts=attempts,
             fallback_history=fallback_history,
-            evidence_mode=evidence_mode,
+            evidence_mode=("live" if self.settings.execution_mode == "live" else evidence_mode),
         )
         self._persist(result)
         return result
