@@ -13,13 +13,41 @@ from cortexroute.routing.types import (
     RoutingStrategy,
 )
 
+VERIFIED_LOCAL_MODELS: tuple[str, ...] = (
+    "ollama/qwen2.5:0.5b",
+    "ollama/llama3.2:1b",
+    "ollama/qwen2.5:1.5b",
+)
+
 VERIFIED_LIVE_MODELS: tuple[str, ...] = (
+    *VERIFIED_LOCAL_MODELS,
     "ollama/llama3.2:latest",
     "groq/openai/gpt-oss-20b",
 )
 
 # Documented synthetic metrics for simulation/development only - NOT empirical measurements.
 SYNTHETIC_METRICS: dict[str, dict[str, float | str | None]] = {
+    "ollama/qwen2.5:0.5b": {
+        "estimated_latency_ms": 700.0,
+        "estimated_cost_usd": "0.000000",
+        "availability": "local_verified",
+        "reliability_evidence": "stage4b_lightweight_verification",
+        "cost_basis": "local_api_charge_not_measured;computational_cost_unknown",
+    },
+    "ollama/llama3.2:1b": {
+        "estimated_latency_ms": 900.0,
+        "estimated_cost_usd": "0.000000",
+        "availability": "local_verified",
+        "reliability_evidence": "stage4b_lightweight_verification",
+        "cost_basis": "local_api_charge_not_measured;computational_cost_unknown",
+    },
+    "ollama/qwen2.5:1.5b": {
+        "estimated_latency_ms": 1100.0,
+        "estimated_cost_usd": "0.000000",
+        "availability": "local_verified",
+        "reliability_evidence": "stage4b_lightweight_verification",
+        "cost_basis": "local_api_charge_not_measured;computational_cost_unknown",
+    },
     "ollama/llama3.2:latest": {
         "estimated_latency_ms": 1200.0,
         "estimated_cost_usd": "0.000000",

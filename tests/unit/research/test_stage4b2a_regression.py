@@ -56,11 +56,27 @@ def test_research_runner_still_rejects_real(tmp_path: Path) -> None:
         ResearchRunner(m, workspace=tmp_path)
 
 
-def test_provider_factory_simulation_only() -> None:
-    # Stage 3A factory is simulation-only by default; no live provider builders registered.
+def test_provider_factory_live_mode_is_controlled() -> None:
+    # Default remains simulation. Live mode is explicit opt-in and cloud providers stay fail-closed.
     from cortexroute.config.settings import Settings
+    from cortexroute.domain import PolicyRejectionError
+    from cortexroute.providers.factory import LIVE_ALLOWED_PROVIDERS
     from cortexroute.registry.loader import load_model_registry
 
-    factory = ProviderAdapterFactory(registry=load_model_registry(), settings=Settings())
+    settings = Settings()
+    factory = ProviderAdapterFactory(registry=load_model_registry(), settings=settings)
+    assert settings.execution_mode == "simulation"
     assert ProviderName.SIMULATION in factory._builders
-    assert ProviderName.OLLAMA not in factory._builders
+    assert ProviderName.OLLAMA in factory._builders  # builder exists but policy-gated
+    assert LIVE_ALLOWED_PROVIDERS == frozenset({ProviderName.OLLAMA})
+
+    # simulation mode blocks real providers
+    with pytest.raises(PolicyRejectionError):
+        factory.create(ProviderName.OLLAMA, "ollama/qwen2.5:0.5b")
+
+    # live mode allows only approved local provider
+    live_factory = ProviderAdapterFactory(
+        registry=load_model_registry(), settings=Settings(execution_mode="live")
+    )
+    with pytest.raises(PolicyRejectionError):
+        live_factory.create(ProviderName.GROQ, "groq/openai/gpt-oss-20b")

@@ -30,7 +30,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 SUPPORTED_PROVIDERS = frozenset({"ollama", "groq", "gemini", "openrouter"})
 EXECUTION_MODES = ("simulation", "offline_replay", "live")
-SUPPORTED_EXECUTION_MODES = frozenset({"simulation"})
+SUPPORTED_EXECUTION_MODES = frozenset({"simulation", "live"})
 APP_ENVIRONMENTS = ("dev", "test", "prod")
 _DSN_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _DSN_CREDENTIALS = re.compile(r"://[^/@\s]+@")
@@ -423,15 +423,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_safety_contract(self) -> Settings:
-        if self.execution_mode != "simulation":
+        if self.execution_mode not in SUPPORTED_EXECUTION_MODES:
             raise ValueError(
-                "Only simulation mode is supported in Stage 2; "
-                "live and offline_replay execution are not implemented."
+                "Unsupported execution mode. Supported modes: simulation, live (explicit opt-in)."
             )
-        if self.adaptive_routing_enabled:
-            raise ValueError("Adaptive routing is not supported in Stage 2.")
         if self.raw_io_logging_enabled:
-            raise ValueError("Raw prompt/response logging is not supported in Stage 2.")
+            raise ValueError("Raw prompt/response logging is not supported.")
         if not self.pii_redaction_enabled:
             raise ValueError("PII redaction must remain enabled.")
         if self.api_port == self.dashboard_port:

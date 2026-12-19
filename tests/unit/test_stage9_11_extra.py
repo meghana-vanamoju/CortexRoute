@@ -29,10 +29,18 @@ def test_deadline_enforcement() -> None:
     )
 
 
-def test_unauthorized_live_mode_rejection() -> None:
+def test_live_mode_requires_explicit_opt_in() -> None:
+    # Default remains simulation; live is explicit opt-in and still policy-gated.
+    default = Settings()
+    assert default.execution_mode == "simulation"
+
+    live = Settings(execution_mode="live")
+    assert live.execution_mode == "live"
+
+    # Unsupported mode remains rejected.
     try:
-        Settings(execution_mode="live")
-        raise AssertionError("live mode should be rejected")
+        Settings(execution_mode="offline_replay")
+        raise AssertionError("offline_replay should be rejected")
     except ConfigurationError:
         pass
 
