@@ -140,11 +140,12 @@ async def run_benchmark(req: BenchmarkRequest, request: Request) -> dict[str, An
     svc = request.app.state.execution_service
     store = request.app.state.store
     entries = [
-        (RoutingStrategy.FIXED, "ollama/llama3.2:latest", "fixed_local"),
-        (RoutingStrategy.FIXED, "groq/openai/gpt-oss-20b", "fixed_cloud"),
+        (RoutingStrategy.FIXED, "ollama/qwen2.5:0.5b", "fixed_local_small"),
+        (RoutingStrategy.FIXED, "ollama/qwen2.5:1.5b", "fixed_local_large"),
         (RoutingStrategy.RULE_BASED, None, "rule_based"),
         (RoutingStrategy.ML, None, "ml"),
         (RoutingStrategy.MULTI_OBJECTIVE, None, "multi_objective"),
+        (RoutingStrategy.ADAPTIVE, None, "adaptive"),
     ]
     summary: dict[str, Any] = {
         "strategies": {},

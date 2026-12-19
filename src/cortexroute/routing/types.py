@@ -17,6 +17,7 @@ class RoutingStrategy(StrEnum):
     RULE_BASED = "rule_based"
     ML = "ml"
     MULTI_OBJECTIVE = "multi_objective"
+    ADAPTIVE = "adaptive"
 
 
 class RoutingPreference(StrEnum):

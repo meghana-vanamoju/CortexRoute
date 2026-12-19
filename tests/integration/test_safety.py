@@ -16,13 +16,13 @@ def test_app_factory_rejects_unsupported_mode_without_leaking_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     secret = "synthetic-app-secret-42"
-    monkeypatch.setenv("EXECUTION_MODE", "live")
+    monkeypatch.setenv("EXECUTION_MODE", "offline_replay")
     monkeypatch.setenv("GROQ_API_KEY", secret)
 
     with pytest.raises(ConfigurationError) as exc_info:
         create_app()
 
-    assert "live" not in str(exc_info.value)
+    assert "offline_replay" not in str(exc_info.value)
     assert secret not in str(exc_info.value)
 
 
