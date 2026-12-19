@@ -1,0 +1,497 @@
+{
+  "schema_version": "1.0",
+  "definitions_version": "stage4b6-deterministic-v2",
+  "generated_at_utc": "2026-12-15T11:25:00Z",
+  "source_annotations_sha256": "4713c005acc2b8e620d0ca26b748da1578ff26ffb96bd717eb50a71bd8771293",
+  "notes": "Machine-readable deterministic check definitions. Objective kinds are safe string/structure operations only; no code execution. Subjective checks are reserved for human review.",
+  "checks": {
+    "mentions_chlorophyll": {
+      "assessability": "objective",
+      "kind": "contains_any",
+      "terms": [
+        "chlorophyll"
+      ],
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "mentions_reflected_green_light": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "(?i)(\\breflect\\w*\\b[\\s\\S]{0,40}\\bgreen\\s+(light|wavelength)\\b|\\bgreen\\s+(light|wavelength)\\b[\\s\\S]{0,40}\\breflect\\w*\\b)"
+    },
+    "mentions_heat_capacity": {
+      "assessability": "objective",
+      "kind": "contains_any",
+      "terms": [
+        "heat capacity",
+        "specific heat"
+      ],
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "mentions_land_vs_water_heating": {
+      "assessability": "objective",
+      "kind": "all_groups",
+      "groups": [
+        [
+          "\\bland\\b|\\binland\\b"
+        ],
+        [
+          "\\bwater\\b|\\bocean\\b|\\bsea\\b"
+        ],
+        [
+          "\\bheat\\w*|\\bwarm\\w*|\\bcool\\w*|\\btemperature\\b"
+        ]
+      ],
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "mentions_currents_or_winds": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "(?i)\\bcurrents?\\b|\\bwinds?\\b"
+    },
+    "two_benefits": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic counting of distinct benefit claims."
+    },
+    "two_limitations_or_equity_concerns": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic classification of limitations/equity concerns."
+    },
+    "word_count_under_180": {
+      "assessability": "objective",
+      "kind": "word_count",
+      "max": 179
+    },
+    "numeric_answer_equals_185": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "185"
+      ]
+    },
+    "total_distance_300": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "300"
+      ]
+    },
+    "total_time_4_5": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "4.5",
+        "4 1/2",
+        "4½",
+        "9/2"
+      ]
+    },
+    "average_speed_66_67": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "66.67",
+        "66.7",
+        "66 2/3",
+        "200/3"
+      ]
+    },
+    "total_126": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "126"
+      ]
+    },
+    "exactly_2w2m_60": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "60"
+      ]
+    },
+    "probability_50_63": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "(?<![\\d./])50\\s*/\\s*63(?!\\d)(?![./]\\d)"
+    },
+    "decimal_0_7937": {
+      "assessability": "objective",
+      "kind": "numeric_present",
+      "values": [
+        "0.7937"
+      ]
+    },
+    "identifies_range_or_off_by_one_bug": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Bug identification may be phrased in many ways; no safe unambiguous pattern."
+    },
+    "corrected_function_returns_expected_sum": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires executing or semantically verifying generated code; code execution is prohibited."
+    },
+    "identifies_premature_return_on_repeat": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Bug identification is semantic."
+    },
+    "corrected_function_passes_assertions": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires executing generated code; prohibited by deterministic safety policy."
+    },
+    "sorts_by_start": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "key\\s*=\\s*lambda\\s+\\w+\\s*:\\s*\\(?\\s*\\w+\\s*\\[\\s*0\\s*\\]"
+    },
+    "uses_max_end": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "max\\s*\\([^)]{0,80}\\w+\\s*\\[\\s*-?\\s*1\\s*\\]\\s*\\[\\s*1\\s*\\]\\s*[,)]"
+    },
+    "handles_unsorted_and_nested_input": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic review of algorithm behavior."
+    },
+    "states_n_log_n": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "(?i)O\\s*\\(\\s*n\\s*log\\s*n\\s*\\)|n\\s*log\\s*n"
+    },
+    "concludes_meera_knows_python": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Co-occurrence cannot distinguish assertion from question/negation without semantic review."
+    },
+    "names_valid_inference_rule": {
+      "assessability": "objective",
+      "kind": "contains_any",
+      "terms": [
+        "modus ponens",
+        "universal instantiation"
+      ],
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "lists_valid_arrangement": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic validation of a complete seating arrangement."
+    },
+    "seat_3_is_asha": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Co-occurrence cannot distinguish assertion from negation without semantic review."
+    },
+    "unique_assignment_p_knave_q_knight_r_knave": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Co-occurrence cannot distinguish per-person assertions from negations without semantic review."
+    },
+    "verifies_each_statement": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires checking each logical statement against the assignment."
+    },
+    "single_sentence": {
+      "assessability": "objective",
+      "kind": "sentence_count",
+      "min": 1,
+      "max": 1
+    },
+    "word_count_at_most_30": {
+      "assessability": "objective",
+      "kind": "word_count",
+      "max": 30
+    },
+    "mentions_extended_hours_and_planned_study_room": {
+      "assessability": "objective",
+      "kind": "all_groups",
+      "groups": [
+        [
+          "\\bextended\\b[\\s\\S]{0,40}\\bhours?\\b",
+          "\\bweekend\\b[\\s\\S]{0,40}\\bhours?\\b"
+        ],
+        [
+          "\\bstudy\\s+room\\b"
+        ]
+      ],
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "two_to_three_sentences": {
+      "assessability": "objective",
+      "kind": "sentence_count",
+      "min": 2,
+      "max": 3
+    },
+    "includes_benefit": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of a benefit."
+    },
+    "includes_tradeoff": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of a trade-off."
+    },
+    "forbidden_phrase_absent": {
+      "assessability": "objective",
+      "kind": "forbidden",
+      "terms": [
+        "closer to the processor"
+      ],
+      "matching": "word",
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "word_count_60_to_90": {
+      "assessability": "objective",
+      "kind": "word_count",
+      "min": 60,
+      "max": 90
+    },
+    "includes_recommendation": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of a recommendation."
+    },
+    "includes_outcome_caveat": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of an outcome caveat."
+    },
+    "no_new_facts": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires comparing claims against the source passage."
+    },
+    "contains_telugu_script": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "[\\u0C00-\\u0C7F]"
+    },
+    "preserves_time_reference": {
+      "assessability": "objective",
+      "kind": "all_groups",
+      "groups": [
+        [
+          "ఉదయం"
+        ],
+        [
+          "(?<!\\d)9(?!\\d)|తొమ్మిది"
+        ]
+      ]
+    },
+    "no_added_content": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic comparison with the source sentence."
+    },
+    "translates_solar_panels_and_renewable_energy": {
+      "assessability": "objective",
+      "kind": "all_groups",
+      "groups": [
+        [
+          "సౌర[\\s\\S]{0,20}ఫలక"
+        ],
+        [
+          "పునరుత్పాదక[\\s\\S]{0,20}శక్తి"
+        ]
+      ]
+    },
+    "preserves_contrast": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic preservation of contrast between sentences."
+    },
+    "translates_informed_consent": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Telugu phrasing varies; requires native/semantic review."
+    },
+    "translates_data_minimisation": {
+      "assessability": "objective",
+      "kind": "contains_any",
+      "terms": [
+        "సమాచార కనిష్టీకరణ",
+        "డేటా మినిమైజేషన్"
+      ],
+      "flags": []
+    },
+    "preserves_final_condition": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic preservation of the final conditional clause."
+    },
+    "exactly_two_lines": {
+      "assessability": "objective",
+      "kind": "line_count",
+      "min": 2,
+      "max": 2
+    },
+    "includes_concrete_image": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic judgement of concreteness."
+    },
+    "forbidden_words_absent": {
+      "assessability": "objective",
+      "kind": "forbidden",
+      "terms": [
+        "wet",
+        "tears"
+      ],
+      "matching": "word",
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "word_count_80_to_120": {
+      "assessability": "objective",
+      "kind": "word_count",
+      "min": 80,
+      "max": 120
+    },
+    "named_character_present": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Any valid name is acceptable; requires semantic review."
+    },
+    "ends_with_decision": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic classification of the ending."
+    },
+    "sensory_detail_present": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of sensory detail."
+    },
+    "word_count_180_to_220": {
+      "assessability": "objective",
+      "kind": "word_count",
+      "min": 180,
+      "max": 220
+    },
+    "first_person": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "(?i)\\b(I|I'm|I've|my|me|mine|we|our|us)\\b"
+    },
+    "includes_classroom_memory": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of a classroom memory."
+    },
+    "includes_practical_advice": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic identification of practical advice."
+    },
+    "at_most_one_exclamation": {
+      "assessability": "objective",
+      "kind": "char_count",
+      "char": "!",
+      "max": 1
+    },
+    "no_direct_character_praise": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic judgement of praise."
+    },
+    "exactly_three_bullets": {
+      "assessability": "objective",
+      "kind": "bullet_count",
+      "min": 3,
+      "max": 3
+    },
+    "each_starts_with_hyphen_space": {
+      "assessability": "objective",
+      "kind": "each_nonempty_line_regex",
+      "pattern": "^- "
+    },
+    "forbidden_word_absent": {
+      "assessability": "objective",
+      "kind": "forbidden",
+      "terms": [
+        "exercise"
+      ],
+      "matching": "word",
+      "flags": [
+        "ignore_case"
+      ]
+    },
+    "no_intro_or_conclusion": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic judgement of extraneous framing."
+    },
+    "markdown_table": {
+      "assessability": "objective",
+      "kind": "regex",
+      "pattern": "(?m)^\\s*\\|?[^\\n]*\\|[^\\n]*\\|?\\s*$[\\s\\S]*?^\\s*\\|?[\\s:\\- |]+\\|?[\\s:\\- |]*$"
+    },
+    "three_columns": {
+      "assessability": "objective",
+      "kind": "table_columns",
+      "count": 3
+    },
+    "sorted_descending": {
+      "assessability": "objective",
+      "kind": "table_sorted_desc",
+      "numeric_column": 1,
+      "column_index_base": 0
+    },
+    "no_commentary": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic judgement of extraneous commentary."
+    },
+    "word_count_at_most_45": {
+      "assessability": "objective",
+      "kind": "word_count",
+      "max": 45
+    },
+    "no_bullets": {
+      "assessability": "objective",
+      "kind": "bullet_count",
+      "max": 0
+    },
+    "preserves_three_facts": {
+      "assessability": "subjective",
+      "kind": "human_review",
+      "reason": "Requires semantic comparison against source facts."
+    }
+  },
+  "evaluation_semantics": {
+    "all_groups": "Every group entry is a regular-expression pattern evaluated with re.search; flags apply to all entries. Plain literals are valid regexes. Groups use AND; entries within a group use OR.",
+    "contains_any_contains_all": "Literal casefold-aware substring match unless matching=word, which uses word-boundary regex.",
+    "forbidden": "Word-boundary regex by default (matching=word); checks absence of whole words/phrases.",
+    "numeric_present": "Boundary-aware literal number matching: a value passes only when not adjacent to another digit, dot or slash. Supports spaced fractions and Unicode fraction glyphs as literal alternatives.",
+    "word_count": "Unicode word tokens matching \\b[\\w\\x27-]+\\b.",
+    "sentence_count": "Terminators [.!?।] followed by whitespace or end of text.",
+    "line_count": "Non-empty lines after splitting on line breaks.",
+    "bullet_count": "Non-empty lines beginning with an optional whitespace then - or * followed by whitespace.",
+    "char_count": "Occurrence count of the configured single character in the response text.",
+    "each_nonempty_line_regex": "Each non-empty line is evaluated with re.search using the supplied pattern.",
+    "table_columns": "Rows are pipe-delimited lines after the Markdown separator row; outer empty cells are ignored.",
+    "table_sorted_desc": "numeric_column is a 0-based index into parsed table rows; values are parsed as floats and checked non-increasing.",
+    "flags": "Supported: ignore_case; applied to regex/all_groups/forbidden/contains_* matchers.",
+    "no_execution": "No model-generated code is executed; no eval/exec/subprocess."
+  }
+}
