@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from cortexroute.registry import ModelRegistry, load_model_registry
+from cortexroute.routing.adaptive import ModelOutcomeStats, route_adaptive
 from cortexroute.routing.features import extract_features
 from cortexroute.routing.ml import MLModelInfo, MLRouter
 from cortexroute.routing.multi_objective import route_multi_objective
@@ -54,6 +55,7 @@ class RoutingEngine:
         fixed_model: str | None = None,
         allowed_models: tuple[str, ...] = VERIFIED_LIVE_MODELS,
         evidence_mode: str = "simulated",
+        adaptive_stats: dict[str, ModelOutcomeStats] | None = None,
     ) -> RoutingDecision:
         features = self.extract(query)
         if strategy == RoutingStrategy.FIXED:
@@ -109,6 +111,17 @@ class RoutingEngine:
             )
         # multi-objective with ML signal if available
         pred, conf, _ = self.ml_router.predict(features)
+        if strategy == RoutingStrategy.ADAPTIVE:
+            return route_adaptive(
+                features,
+                self.registry,
+                preference=preference,
+                allowed_models=allowed_models,
+                evidence_mode=evidence_mode,
+                stats_by_model=adaptive_stats,
+                ml_prediction=pred,
+                ml_confidence=conf,
+            )
         return route_multi_objective(
             features,
             self.registry,

@@ -52,9 +52,7 @@ def test_env_template_names_and_defaults_parse() -> None:
         {"dashboard_host": "192.168.1.10"},
         {"api_port": 70000},
         {"api_port": 8000, "dashboard_port": 8000},
-        {"execution_mode": "live"},
         {"execution_mode": "offline_replay"},
-        {"adaptive_routing_enabled": True},
         {"raw_io_logging_enabled": True},
         {"pii_redaction_enabled": False},
         {"enabled_providers": "groq,groq"},
@@ -72,6 +70,12 @@ def test_unsafe_or_invalid_values_are_rejected(values: dict[str, object]) -> Non
     assert "Invalid configuration" in message
     for value in values.values():
         assert str(value) not in message
+
+
+def test_live_mode_and_adaptive_flag_are_explicitly_allowed() -> None:
+    settings = _settings(execution_mode="live", adaptive_routing_enabled=True)
+    assert settings.execution_mode == "live"
+    assert settings.adaptive_routing_enabled is True
 
 
 def test_environment_list_and_boolean_parsing(monkeypatch: pytest.MonkeyPatch) -> None:

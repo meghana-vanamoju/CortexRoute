@@ -1,4 +1,4 @@
-"""Routing + execution integration with bounded fallback (simulation-only)."""
+"""Routing + execution integration with bounded fallback/retry."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+from cortexroute.config.settings import Settings, get_settings
 from cortexroute.domain import ConversationMessage, EvidenceSource, ExecutionRequest, MessageRole
+from cortexroute.providers.factory import ProviderAdapterFactory
 from cortexroute.providers.simulation import SimulationFailure, SimulationProvider
 from cortexroute.registry import ModelRegistry, load_model_registry
 from cortexroute.routing.engine import RoutingEngine
@@ -70,10 +72,16 @@ class RoutingExecutionService:
         registry: ModelRegistry | None = None,
         store: SQLiteStore | None = None,
         engine: RoutingEngine | None = None,
+        settings: Settings | None = None,
+        provider_factory: ProviderAdapterFactory | None = None,
     ) -> None:
+        self.settings = settings or get_settings()
         self.registry = registry or load_model_registry()
         self.engine = engine or RoutingEngine(registry=self.registry)
         self.store = store
+        self.provider_factory = provider_factory or ProviderAdapterFactory(
+            self.registry, self.settings
+        )
 
     async def execute(
         self,
@@ -92,13 +100,14 @@ class RoutingExecutionService:
         deadline_seconds: float = 10.0,
     ) -> ExecutionResult:
         started = time.perf_counter()
+        actual_evidence_mode = "live" if self.settings.execution_mode == "live" else evidence_mode
         decision = self.engine.route(
             query,
             strategy=strategy,
             preference=preference,
             fixed_model=fixed_model,
             allowed_models=allowed_models,
-            evidence_mode=evidence_mode,
+            evidence_mode=actual_evidence_mode,
         )
         candidates = [c.model_key for c in decision.candidate_models if c.eligible]
         # keep decision-selected first
@@ -168,22 +177,39 @@ class RoutingExecutionService:
                         simulated_failure_plan
                     ):
                         planned_failure = simulated_failure_plan[len(attempts)]
-                    provider = SimulationProvider(
-                        model=model,
-                        seed=42,
-                        synthetic_price_per_1k_usd=Decimal("0.000001"),
-                        failure_scenario=planned_failure,
-                    )
-                    req = ExecutionRequest(
-                        request_id=request_id,
-                        model_key=model_key,
-                        messages=(ConversationMessage(role=MessageRole.USER, content=query),),
-                        max_output_tokens=128,
-                        evidence_source=EvidenceSource.SIMULATED,
-                    )
-                    resp = await asyncio.wait_for(
-                        provider.execute(req, model), timeout=min(remaining, 5.0)
-                    )
+                    mode = self.settings.execution_mode
+                    if mode == "live":
+                        provider = self.provider_factory.create_for_model(model_key)
+                        req = ExecutionRequest(
+                            request_id=request_id,
+                            model_key=model_key,
+                            messages=(ConversationMessage(role=MessageRole.USER, content=query),),
+                            max_output_tokens=min(256, self.settings.max_output_tokens or 256),
+                            evidence_source=EvidenceSource.LIVE_API,
+                        )
+                        try:
+                            resp = await asyncio.wait_for(
+                                provider.execute(req, model), timeout=min(remaining, 120.0)
+                            )
+                        finally:
+                            await provider.aclose()
+                    else:
+                        provider = SimulationProvider(
+                            model=model,
+                            seed=42,
+                            synthetic_price_per_1k_usd=Decimal("0.000001"),
+                            failure_scenario=planned_failure,
+                        )
+                        req = ExecutionRequest(
+                            request_id=request_id,
+                            model_key=model_key,
+                            messages=(ConversationMessage(role=MessageRole.USER, content=query),),
+                            max_output_tokens=128,
+                            evidence_source=EvidenceSource.SIMULATED,
+                        )
+                        resp = await asyncio.wait_for(
+                            provider.execute(req, model), timeout=min(remaining, 5.0)
+                        )
                     latency_ms = (time.perf_counter() - started) * 1000
                     attempt = {
                         "attempt": len(attempts) + 1,
@@ -206,14 +232,14 @@ class RoutingExecutionService:
                         latency_ms=latency_ms,
                         estimated_cost_usd=str(resp.synthetic_cost.amount)
                         if resp.synthetic_cost
-                        else None,
+                        else ("not_applicable" if mode == "live" else None),
                         usage=resp.usage.model_dump(mode="json"),
                         timing=resp.timing.model_dump(mode="json"),
                         error_code=None,
                         error_message=None,
                         attempts=attempts,
                         fallback_history=fallback_history,
-                        evidence_mode=evidence_mode,
+                        evidence_mode=("live" if mode == "live" else evidence_mode),
                     )
                     self._persist(result)
                     return result
@@ -277,7 +303,7 @@ class RoutingExecutionService:
             else "No eligible model could execute the request",
             attempts=attempts,
             fallback_history=fallback_history,
-            evidence_mode=evidence_mode,
+            evidence_mode=("live" if self.settings.execution_mode == "live" else evidence_mode),
         )
         self._persist(result)
         return result
@@ -295,7 +321,7 @@ class RoutingExecutionService:
                     "routing_preference": result.decision.preference.value,
                     "selected_model": result.selected_model,
                     "selected_provider": None,
-                    "execution_mode": "simulation",
+                    "execution_mode": result.evidence_mode,
                     "evidence_source": result.evidence_mode,
                     "status": result.status,
                     "success": result.success,

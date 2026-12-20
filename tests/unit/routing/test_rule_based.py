@@ -1,6 +1,6 @@
 from cortexroute.registry import load_model_registry
 from cortexroute.routing.features import extract_features
-from cortexroute.routing.rule_based import route_fixed, route_rule_based
+from cortexroute.routing.rule_based import VERIFIED_LIVE_MODELS, route_fixed, route_rule_based
 from cortexroute.routing.types import RoutingPreference
 
 
@@ -8,7 +8,7 @@ def test_rule_based_selects_eligible_model() -> None:
     reg = load_model_registry()
     f = extract_features("Write a Python function to sort a list")
     d = route_rule_based(f, reg, preference=RoutingPreference.BALANCED)
-    assert d.selected_model in {"ollama/llama3.2:latest", "groq/openai/gpt-oss-20b"}
+    assert d.selected_model in set(VERIFIED_LIVE_MODELS)
     assert d.routing_strategy.value == "rule_based"
     assert "synthetic_simulation_metrics_not_empirical" in d.selection_explanation
 

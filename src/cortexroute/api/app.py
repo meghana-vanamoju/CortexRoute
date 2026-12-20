@@ -44,7 +44,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     routing_engine = RoutingEngine()
     app.state.routing_engine = routing_engine
-    app.state.execution_service = RoutingExecutionService(store=store, engine=routing_engine)
+    app.state.execution_service = RoutingExecutionService(
+        store=store, engine=routing_engine, settings=settings
+    )
     emit(
         logger,
         "app.startup",
